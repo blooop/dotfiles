@@ -20,8 +20,8 @@ the agent count before or after it: `/review-dl 2 <list>` or `/review-dl <list> 
   (`-j N` also works). Default **3**: with no count, keep 3 reviewers running
   and start the next PR as each returns. Do not ask first. The cap comes from
   the session's limit of **20 live subagents**, which counts every reviewer and
-  every axis agent. A reviewer and its 4–5 axes are about 6 agents, so 3
-  reviewers fill the session. On 2026-11-13, nine reviewers at once took the
+  every axis agent. A reviewer starts as many axes as `review-other` step 1
+  picks from the diff size, up to 5, so 3 reviewers fill the session. On 2026-11-13, nine reviewers at once took the
   whole limit: the Agent tool refused every axis agent, and each reviewer did
   all its axes alone. Those reviews ran, but with no independent axis reads.
   A count is a cap the user chose: keep N running. When N is above 3, say in
@@ -74,8 +74,8 @@ the queue, the slots and the verdicts, and cuts each brief from this file.
 2. Start the subagents (`general-purpose`, `run_in_background: true`), at most
    N at a time (3 when the user gave no count), each with the brief below.
    Tell the user which PRs wait for a free slot. End your turn while they run; the completion notification wakes you.
-   **Check the host before each start.** Each reviewer starts 4–5 axis agents
-   and builds, so three reviewers are about 15 agents. Run
+   **Check the host before each start.** Each reviewer starts up to 5 axis
+   agents (`review-other` step 1 sets how many) and builds. Run
    `~/.claude/hooks/resource-check.sh`;
    it prints a `systemMessage` when RAM is short or too many bazel servers run.
    If it prints one, start no new reviewer: tell the user which PRs wait and

@@ -56,13 +56,26 @@ git fetch origin && git diff origin/<base>...HEAD
 ```
 
 Then count the diff (core, **How to run it**): `git diff --shortstat
-origin/<base>...HEAD`, lockfiles excluded. At ≤200 changed lines, spawn core's
-two-subagent split — one Reader and Mutant. Above 200, run core §1–§7 as the
-**five subagents** core describes — Defects, Types, Spec, Tests, Mutant — in one
-message. Aggregate their reports here. Mutant edits only its own worktree (core §6a), so the read-only rule above
-still holds for this checkout.
+origin/<base>...HEAD`, lockfiles excluded. The count picks one of three paths:
 
-Post nothing until every axis has sent its **final** report. A notice that says
+- **Under 100 changed lines: inline, no subagents.** You run Defects, Types,
+  Spec, Tests and Mutant yourself, in that order, against the same core bar:
+  attack, prove, refute, post only real defects. Each subagent re-reads a fixed
+  context of about 45k tokens on every turn, so under this size the fan-out costs
+  more than the review. Run Mutant in a worktree you add with
+  `git worktree add --detach <scratch>/mutant HEAD`, and remove it after (core §6a).
+  **Exception:** a diff that touches a high-risk surface — concurrency, safety
+  limits, auth or secrets, a public message or API schema, CI or release
+  workflow files — takes the next path at any size.
+- **100–200:** core's two-subagent split, one Reader and Mutant.
+- **Above 200:** core §1–§7 as the **five subagents** core describes — Defects,
+  Types, Spec, Tests, Mutant — in one message.
+
+Aggregate the reports here. Mutant edits only its own worktree (core §6a), so the
+read-only rule above still holds for this checkout. The report states the line
+count and the path that ran.
+
+Post nothing until every axis has its **final** report. A notice that says
 "the result below may be interim" is not one, and a result you did not receive
 from a tool or a notice does not exist: never write one in your own text. Under
 `review-dl`, the axes' notices can go to the root session instead of you (core,
