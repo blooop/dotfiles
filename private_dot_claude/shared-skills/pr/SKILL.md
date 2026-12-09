@@ -28,11 +28,15 @@ Flags in "$ARGUMENTS" (strip them; any remainder is a base-branch override):
 - `--ready`: open the PRs ready for review. Without it, every PR opens as a draft, and CI does not
   run on a draft in a repo that gates it (kinisi_ros does).
 - `--watch`: after the PRs are up, run step 9. Without it, do not loop on CI, but do not leave
-  it unwatched either: when CI runs on a PR you pushed (it is ready, or it has the `full-ci`
-  label), start one `gh pr checks <n> --watch --fail-fast --interval 60` with
-  `run_in_background`, say how long CI should take, and end the turn. When it wakes you red, do
-  step 9.3 once and report. Skip this watch when you are a subagent or a forked skill, and say
-  in the report that nothing watches CI.
+  the PR unwatched either: start one `~/.claude/scripts/pr-watch <n>` per PR you pushed, with
+  `run_in_background`, say how long CI should take, and end the turn. It polls once a minute,
+  for up to 6 h (a draft with no CI included), and prints why it ended on its first line. On
+  `ci-failed`, do step 9.3 once and report. On `approved`, `changes-requested`, `ci-green`,
+  `merged` or `closed`, report in one or two lines: the state, who reviewed (its `reviews:`
+  line), whether CI is green, and every `hold:` line it printed. On `timeout`, stop without a
+  report. Approval is not a merge instruction: leave the merge, `gh pr ready` and auto-merge to
+  the user, who has `/land`. Skip this watch when you are a subagent or a forked skill, and say
+  in the report that nothing watches the PR.
 - `--no-review`: skip step 3.
 
 On a branch that already has a PR, this is a **refresh**: steps 1–3, then measure the evidence again

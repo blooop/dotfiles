@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""pr-watch: watch one PR's CI and review state; exit on the first change worth a report.
+
+    pr-watch [-R OWNER/REPO] [--timeout SECS] [--every SECS] PR
+    pr-watch --self-test
+
+Run it with the Bash tool's run_in_background and end the turn: its exit wakes the agent.
+Each tick makes one `gh pr view PR --json state,reviewDecision,isDraft,statusCheckRollup`
+call. --every is 60 s or more: the API quota is shared. The timeout defaults to 6 h, so a
+draft with no CI still gets its review watched.
+
+The first output line says why the watch ended, then the CI and review state:
+
+    <reason> ci=<none|pending|failed|green> review=<decision> draft=<yes|no>
+
+Reasons, checked in this order on each tick:
+
+    merged             the PR merged.
+    closed             the PR closed without a merge.
+    changes-requested  reviewDecision became CHANGES_REQUESTED during the watch.
+    ci-failed          a check failed (FAILURE, ERROR, TIMED_OUT, ACTION_REQUIRED,
+                       STARTUP_FAILURE). A CANCELLED check is not a failure.
+    approved           reviewDecision became APPROVED during the watch.
+    ci-green           every check finished and none failed, and no review is pending
+                       (reviewDecision is APPROVED or empty). While a review is pending,
+                       green CI does not end the watch: the approval is what comes next.
+    timeout            none of the above before --timeout (exit 124).
+    gh-error           5 `gh` calls in a row failed (exit 1).
+
+A review reason fires on a change only: a PR that is approved when the watch starts ends
+on CI, not at once. ci=none (no checks yet, or a draft that runs no CI) never ends the
+watch. When the final review state is APPROVED or CHANGES_REQUESTED, one more `gh` call
+reads the reviews and comments, and the script adds:
+
+    reviews: <login>=<state>, ...
+    hold: <login>: <line>      each line in the body, a review or a comment that looks
+                               like a hold note ("hold off until ...", "do not merge ...")
+
+Exit 0 on every reason except timeout (124), gh-error (1) and usage (2).
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+
+FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+DONE_OK = {"SUCCESS", "NEUTRAL", "SKIPPED", "CANCELLED", "STALE"}
+HOLD = re.compile(
+    r"\b(hold(ing)? (off|on|this|until)|on hold|do ?n[o']t merge|do not land|"
+    r"wait (until|for)|not before|merge after|after .{1,40} (lands|merges|is merged))\b",
+    re.IGNORECASE,
+)
+VIEW_FIELDS = "state,reviewDecision,isDraft,statusCheckRollup"
+
+
+def ci_state(rollup):
+    """none | pending | failed | green, from a statusCheckRollup list."""
+    if not rollup:
+        return "none"
+    pending = False
+    for c in rollup:
+        # CheckRun has status+conclusion; StatusContext has state.
+        result = (c.get("conclusion") or c.get("state") or "").upper()
+        if result in FAILED:
+            return "failed"
+        if c.get("__typename") == "CheckRun" and (c.get("status") or "").upper() != "COMPLETED":
+            pending = True
+        elif result not in DONE_OK:
+            pending = True
+    return "pending" if pending else "green"
+
+
+def decide(view, initial_review):
+    """Return the end reason for one tick, or None to keep watching."""
+    state = view.get("state")
+    review = view.get("reviewDecision") or ""
+    ci = ci_state(view.get("statusCheckRollup") or [])
+    if state == "MERGED":
+        return "merged"
+    if state == "CLOSED":
+        return "closed"
+    if review == "CHANGES_REQUESTED" and initial_review != "CHANGES_REQUESTED":
+        return "changes-requested"
+    if ci == "failed":
+        return "ci-failed"
+    if review == "APPROVED" and initial_review != "APPROVED":
+        return "approved"
+    if ci == "green" and review in ("APPROVED", ""):
+        return "ci-green"
+    return None
+
+
+def status_line(reason, view):
+    return "%s ci=%s review=%s draft=%s" % (
+        reason,
+        ci_state(view.get("statusCheckRollup") or []),
+        view.get("reviewDecision") or "none",
+        "yes" if view.get("isDraft") else "no",
+    )
+
+
+def detail_lines(extra):
+    """reviews: and hold: lines from a `--json body,latestReviews,reviews,comments` view."""
+    out = []
+    latest = extra.get("latestReviews") or []
+    if latest:
+        out.append("reviews: " + ", ".join(
+            "%s=%s" % ((r.get("author") or {}).get("login", "?"), r.get("state", "?"))
+            for r in latest))
+    texts = [("body", extra.get("body") or "")]
+    for r in (extra.get("reviews") or []) + (extra.get("comments") or []):
+        texts.append(((r.get("author") or {}).get("login", "?"), r.get("body") or ""))
+    for who, text in texts:
+        for line in text.splitlines():
+            if HOLD.search(line):
+                out.append("hold: %s: %s" % (who, line.strip()[:200]))
+    return out
+
+
+def gh_view(pr, repo, fields):
+    cmd = ["gh", "pr", "view", str(pr), "--json", fields]
+    if repo:
+        cmd += ["-R", repo]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip())
+    return json.loads(r.stdout)
+
+
+def watch(args):
+    start = time.monotonic()
+    initial = None
+    errors = 0
+    while True:
+        try:
+            view = gh_view(args.pr, args.repo, VIEW_FIELDS)
+            errors = 0
+        except Exception as e:  # network, rate limit, bad JSON: retry next tick
+            errors += 1
+            if errors >= 5:
+                print("gh-error %s" % e)
+                return 1
+            view = None
+        if view is not None:
+            if initial is None:
+                initial = view.get("reviewDecision") or ""
+            reason = decide(view, initial)
+            if reason:
+                print(status_line(reason, view))
+                if (view.get("reviewDecision") or "") in ("APPROVED", "CHANGES_REQUESTED"):
+                    try:
+                        extra = gh_view(args.pr, args.repo, "body,latestReviews,reviews,comments")
+                        for line in detail_lines(extra):
+                            print(line)
+                    except Exception as e:
+                        print("details unavailable: %s" % e)
+                return 0
+        if time.monotonic() - start >= args.timeout:
+            print(status_line("timeout", view or {}))
+            return 124
+        time.sleep(args.every)
+
+
+def check(rollup, review="REVIEW_REQUIRED", state="OPEN", draft=False):
+    return {"state": state, "reviewDecision": review, "isDraft": draft,
+            "statusCheckRollup": rollup}
+
+
+def self_test():
+    run = lambda c, s="COMPLETED": {"__typename": "CheckRun", "status": s, "conclusion": c}
+    ctx = lambda s: {"__typename": "StatusContext", "state": s}
+    green = [run("SUCCESS"), run("SKIPPED"), ctx("SUCCESS")]
+    cases = [
+        # (name, view, initial review, expected reason)
+        ("merged wins", check([run("FAILURE")], state="MERGED"), "", "merged"),
+        ("closed", check(green, state="CLOSED"), "REVIEW_REQUIRED", "closed"),
+        ("changes requested", check(green, "CHANGES_REQUESTED"), "REVIEW_REQUIRED", "changes-requested"),
+        ("changes requested before ci-failed", check([run("FAILURE")], "CHANGES_REQUESTED"), "", "changes-requested"),
+        ("ci failed", check([run("FAILURE"), run(None, "IN_PROGRESS")]), "REVIEW_REQUIRED", "ci-failed"),
+        ("status context error", check([ctx("ERROR")]), "REVIEW_REQUIRED", "ci-failed"),
+        ("ci failed beats approval", check([run("FAILURE")], "APPROVED"), "REVIEW_REQUIRED", "ci-failed"),
+        ("approved, ci pending", check([run(None, "QUEUED")], "APPROVED"), "REVIEW_REQUIRED", "approved"),
+        ("approved, draft no ci", check([], "APPROVED", draft=True), "REVIEW_REQUIRED", "approved"),
+        ("green, review pending: keep watching", check(green), "REVIEW_REQUIRED", None),
+        ("green, already approved", check(green, "APPROVED"), "APPROVED", "ci-green"),
+        ("green, no review needed", check(green, ""), "", "ci-green"),
+        ("cancelled is not failed", check([run("CANCELLED"), run("SUCCESS")], ""), "", "ci-green"),
+        ("pending, already approved", check([run(None, "IN_PROGRESS")], "APPROVED"), "APPROVED", None),
+        ("draft, no checks: keep watching", check([], draft=True), "REVIEW_REQUIRED", None),
+        ("no checks, no review: keep watching", check([], ""), "", None),
+        ("still changes requested: no re-fire", check([run(None, "QUEUED")], "CHANGES_REQUESTED"), "CHANGES_REQUESTED", None),
+        ("status context pending", check([ctx("PENDING"), run("SUCCESS")], ""), "", None),
+    ]
+    bad = 0
+    for name, view, initial, want in cases:
+        got = decide(view, initial)
+        ok = got == want
+        bad += not ok
+        print("%s %-40s got=%s want=%s" % ("ok  " if ok else "FAIL", name, got, want))
+    extra = {
+        "body": "Adds X.\nPlease hold off until the release is cut.",
+        "latestReviews": [{"author": {"login": "alice"}, "state": "APPROVED"}],
+        "reviews": [{"author": {"login": "alice"}, "body": "LGTM, but do not merge before Friday"}],
+        "comments": [{"author": {"login": "bob"}, "body": "Nice work."}],
+    }
+    lines = detail_lines(extra)
+    want = ["reviews: alice=APPROVED",
+            "hold: body: Please hold off until the release is cut.",
+            "hold: alice: LGTM, but do not merge before Friday"]
+    ok = lines == want
+    bad += not ok
+    print("%s %-40s got=%s" % ("ok  " if ok else "FAIL", "details and hold notes", lines))
+    line = status_line("approved", check([], "APPROVED", draft=True))
+    ok = line == "approved ci=none review=APPROVED draft=yes"
+    bad += not ok
+    print("%s %-40s got=%s" % ("ok  " if ok else "FAIL", "status line", line))
+    print("self-test: %d failed" % bad)
+    return 1 if bad else 0
+
+
+def main():
+    p = argparse.ArgumentParser(description="Watch a PR's CI and review state.")
+    p.add_argument("pr", nargs="?")
+    p.add_argument("-R", "--repo")
+    p.add_argument("--timeout", type=int, default=6 * 3600)
+    p.add_argument("--every", type=int, default=60)
+    p.add_argument("--self-test", action="store_true")
+    args = p.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.pr:
+        p.print_usage(sys.stderr)
+        return 2
+    if args.every < 60:
+        print("pr-watch: --every must be 60 or more (shared API quota)", file=sys.stderr)
+        return 2
+    return watch(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
