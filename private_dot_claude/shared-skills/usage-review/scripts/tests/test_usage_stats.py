@@ -74,7 +74,7 @@ class Sources(Base):
         for k in ("response_latency_p50_s", "agent_wait_hours_per_day", "parallel_agents_p50", "parallel_agents_max",
                   "active_hours_per_day", "focus_switches_per_active_hour", "session_wall_minutes_p50", "container_share",
                   "dl_cold_starts_per_day", "dl_start_seconds_p50", "dla_start_seconds_p50", "agent_start_seconds_p50",
-                  "cache_read_share", "poll_share", "bash_error_rate"):
+                  "cache_read_share", "poll_share", "bash_error_rate", "herdr_day_coverage"):
             self.assertIsNone(m[k], k)
         self.assertEqual(m["tokens_per_day"], 0)
 
@@ -185,6 +185,28 @@ class Telemetry(Base):
         m = self.metrics()
         self.assertEqual((m["parallel_agents_p50"], m["parallel_agents_max"]), (2.5, 3))
 
+    def busy(self, day=0, n=101):
+        write_jsonl(self.tele / f"claude-{iso(day * 86400)[:10]}.jsonl",
+                    [claude_line(day * 86400 + H(9) + i, "s1", "PreToolUse") for i in range(n)])
+
+    def test_herdr_day_coverage(self):
+        self.busy(n=100)
+        self.assertIsNone(self.metrics()["herdr_day_coverage"])  # 100 events is not a busy day
+        self.busy(n=1)
+        self.herdr([(H(1), "panes", []), (H(2), "logger_connected", {}), (H(3), "logger_error", {"error": "x"})])
+        self.assertEqual(self.metrics()["herdr_day_coverage"], 0)  # only logger bookkeeping: down
+        self.herdr([(H(4), "pane_focused", {"pane_id": "a"})])
+        self.assertEqual(self.metrics()["herdr_day_coverage"], 1)
+        self.busy(day=1)  # a second busy day with no herdr event; the share does not depend on window length
+        self.assertEqual(self.metrics(window=(T0, T0 + 2 * 86400, 2))["herdr_day_coverage"], 0.5)
+
+    def test_herdr_gap_warning_line(self):
+        self.assertEqual(us.herdr_gap_lines({"herdr_day_coverage": None}), [])
+        self.assertEqual(us.herdr_gap_lines({"herdr_day_coverage": 1.0}), [])
+        self.assertEqual(us.herdr_gap_lines({}), [])
+        [line] = us.herdr_gap_lines({"herdr_day_coverage": 0.0})
+        self.assertTrue(line.startswith("WARNING: herdr logger wrote no events on 100% of busy days"))
+
 @needs_duckdb
 class Transcripts(Base):
     def transcript(self, rows, name="s1", sub=None):
@@ -284,6 +306,13 @@ class EndToEnd(Base):
         txt = (self.d / "daily" / "2026-09-28.txt").read_text()
         self.assertLessEqual(len(txt.splitlines()), 25)
         self.assertIn("E001 response_latency_p50_s down: now 40", txt)
+        self.assertNotIn("WARNING: herdr", txt)  # 2 hook events: not a busy day
+        write_jsonl(self.tele / "claude-2026-09-28.jsonl", [claude_line(H(11) + i, "s1", "PreToolUse") for i in range(101)])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            us.main(common + ["--digest", "--daily-dir", str(self.d / "daily")])
+        lines = (self.d / "daily" / "2026-09-28.txt").read_text().splitlines()
+        self.assertTrue(lines[1].startswith("WARNING: herdr logger wrote no events"), lines[1])
+        self.assertLessEqual(len(lines), 25)
         st = json.loads((self.d / "out" / "stats.json").read_text())
         m = st["metrics"]
         self.assertEqual((m["tokens_per_day"], m["cache_read_share"], m["friction_nudge_per_day"]), (1000, 0.9, 1))

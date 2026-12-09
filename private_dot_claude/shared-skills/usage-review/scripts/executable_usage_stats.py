@@ -554,6 +554,15 @@ DIGEST_KEYS = ("tokens_per_day", "cache_read_share", "poll_share", "poll_loop_sh
                "bash_error_rate", "prompts_per_day", "active_hours_per_day", "response_latency_p50_s", "response_latency_p90_s",
                "agent_wait_hours_per_day", "parallel_agents_p50", "focus_switches_per_active_hour", "session_wall_minutes_p50")
 
+def herdr_gap_lines(metrics):
+    """One warning line when busy Claude days have no herdr events: the herdr logger was
+    down, and the herdr metrics (waits, parallel agents, focus) read low, not true."""
+    v = metrics.get("herdr_day_coverage")
+    if v is None or v >= 1:
+        return []
+    return [f"WARNING: herdr logger wrote no events on {1 - v:.0%} of busy days (herdr_day_coverage {v:.2f}); "
+            "herdr metrics are incomplete. Check the logger_error lines in ~/.claude/telemetry/herdr-*.jsonl"]
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--days", type=float)
@@ -598,7 +607,8 @@ def main(argv=None):
         med = {k: statistics.median(v) for k, v in vals.items()}
         date = local_day(t1 - 1)
         out = [f"# usage digest {date} ({days:g} d window; 7d = median of the {len(vals.get('tokens_per_day', []))} days before)"]
-        out += [f"  {k:32s} {fm(k, metrics.get(k)):>8}   7d {fm(k, med.get(k)):>8}" for k in DIGEST_KEYS]
+        out += herdr_gap_lines(metrics)
+        out +=[f"  {k:32s} {fm(k, metrics.get(k)):>8}   7d {fm(k, med.get(k)):>8}" for k in DIGEST_KEYS]
         out.append("## Experiments")
         ex = experiment_lines(ledger, metrics, today)
         out += ex[:5] + ([f"  ... {len(ex) - 5} more"] if len(ex) > 5 else [])
