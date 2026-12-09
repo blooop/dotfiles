@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Send one decision to every live agent that works on a topic.
+
+    agent-tell [--dry-run] [--all] <topic> "<message>"
+
+<topic> is a PR or issue number, a GitHub URL, a branch or free text. The script
+reads `herdr agent list` and matches the topic against each agent's tab title,
+name, `<repo>@<branch>` title, working folder, and the session ids that
+session_find.py returns for the topic (5+ matching lines). It prints each match with the reason, and
+sends the message with `herdr agent prompt`. --dry-run only prints. --all sends
+to every live agent. It never sends to its own pane ($HERDR_PANE_ID). With no
+match it prints the agent list and exits 1, so the caller does not guess.
+"""
+import argparse, json, os, re, subprocess, sys
+from pathlib import Path
+
+SESSION_FIND = Path.home() / ".claude/skills/usage-review/scripts/session_find.py"
+PREFIX = "[Relayed decision from the user's coordinator session, pane {pane}; the user did not type this in this tab]\n\n"
+
+
+def number_of(topic):
+    """The PR/issue number a topic names ("123", "#123", a GitHub URL), else None."""
+    m = re.search(r"github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/(\d+)", topic)
+    if m:
+        return m.group(1)
+    m = re.fullmatch(r"#?(\d+)", topic.strip())
+    return m.group(1) if m else None
+
+
+def is_agent(row):
+    return bool(row.get("agent")) and bool(row.get("pane_id"))
+
+
+def match_agents(rows, topic, session_ids=(), self_pane=None, everyone=False):
+    """Return [(row, reason)] for the live agents that match the topic.
+
+    session_ids holds full ids or id prefixes (session_find prints 8-char prefixes).
+    """
+    topic = topic.strip()
+    n = number_of(topic)
+    if n:
+        pat = re.compile(rf"(?<![0-9]){n}(?![0-9])")
+        hit = lambda s: bool(pat.search(s))
+    else:
+        low = topic.lower()
+        hit = lambda s: bool(low) and low in s.lower()
+    out = []
+    for row in rows:
+        if not is_agent(row) or row.get("pane_id") == self_pane:
+            continue
+        if everyone:
+            out.append((row, "--all"))
+            continue
+        title = row.get("terminal_title_stripped") or row.get("terminal_title") or ""
+        sid = (row.get("agent_session") or {}).get("value", "")
+        reason = None
+        if hit(title):
+            reason = "title" if "@" not in title else "repo@branch"
+        elif hit(row.get("name") or ""):
+            reason = "name"
+        elif any(hit(row.get(k) or "") for k in ("cwd", "foreground_cwd")) and not n:
+            reason = "cwd"
+        elif sid and any(sid.startswith(p) for p in session_ids if p):
+            reason = f"session {sid[:8]} mentions it (session_find)"
+        if reason:
+            out.append((row, reason))
+    return out
+
+
+def herdr_rows():
+    out = subprocess.run(["herdr", "agent", "list"], capture_output=True, text=True, timeout=20)
+    if out.returncode:
+        sys.exit(f"herdr agent list failed: {out.stderr.strip()}")
+    return json.loads(out.stdout)["result"]["agents"]
+
+
+def session_ids_for(topic, min_lines=5):
+    """Session id prefixes from session_find.py with at least min_lines matching lines.
+
+    A session that mentions the topic once or twice did not work on it. Empty when
+    session_find.py is missing or finds none.
+    """
+    if not SESSION_FIND.exists():
+        print(f"# note: {SESSION_FIND} is missing; matching on titles only", file=sys.stderr)
+        return []
+    try:
+        out = subprocess.run([sys.executable, str(SESSION_FIND), topic, "--top", "20"],
+                             capture_output=True, text=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [m.group(1) for m in re.finditer(r"^([0-9a-f]{8})\s.*?\s(\d+) lines\s", out, re.M)
+            if int(m.group(2)) >= min_lines]
+
+
+def describe(row):
+    title = row.get("terminal_title_stripped") or row.get("terminal_title") or "?"
+    return f"{row['pane_id']:10} {row.get('agent_status', '?'):8} {title}"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--dry-run", action="store_true", help="print the matches; send nothing")
+    p.add_argument("--all", action="store_true", help="send to every live agent except this pane")
+    p.add_argument("--min-lines", type=int, default=5,
+                   help="a session_find match needs this many matching lines (default 5)")
+    p.add_argument("topic", help="PR/issue number, GitHub URL, branch or text (ignored with --all)")
+    p.add_argument("message")
+    a = p.parse_args()
+
+    me = os.environ.get("HERDR_PANE_ID")
+    rows = herdr_rows()
+    sids = [] if a.all else session_ids_for(a.topic, a.min_lines)
+    found = match_agents(rows, a.topic, sids, me, everyone=a.all)
+    if not found:
+        print(f"no live agent matches {a.topic!r}. Live agents:", file=sys.stderr)
+        for row in rows:
+            if is_agent(row) and row.get("pane_id") != me:
+                print("  " + describe(row), file=sys.stderr)
+        sys.exit(1)
+
+    text = PREFIX.format(pane=me or "unknown") + a.message
+    failed = 0
+    for row, reason in found:
+        print(f"{describe(row)}  <- {reason}")
+        if a.dry_run:
+            continue
+        r = subprocess.run(["herdr", "agent", "prompt", row["pane_id"], text],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            failed += 1
+            print(f"  send failed: {r.stderr.strip()}", file=sys.stderr)
+    verb = "would send to" if a.dry_run else "sent to"
+    print(f"# {verb} {len(found) - failed} agent(s)")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

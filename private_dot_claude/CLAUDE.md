@@ -224,6 +224,11 @@ it must act now: each prompt wakes it for a turn at its full context. A result i
 needs to know goes in the shared handoff file, with at most one prompt an hour that points
 at it (2026-11-17: 40 "No reply needed" relays a day into one session).
 
+To give one decision to every agent on a topic, run `~/.claude/scripts/agent-tell
+<PR | branch | text> "<message>"`. Run it with `--dry-run` first to see who gets it.
+When I state a decision that changes the work of other agents, offer or run
+`agent-tell`; do not ask me to type it into each tab.
+
 `herdr agent list` shows the terminal title, not the tab label. When I name a tab
 ("the `rbe` tab") and no row matches, run `herdr tab list`.
 
