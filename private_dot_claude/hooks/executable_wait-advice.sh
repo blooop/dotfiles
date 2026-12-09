@@ -7,6 +7,11 @@
 # or delays a command (the user's rule since 2026-10-12: no check may stop an agent), and
 # it says nothing for a command that ran with run_in_background.
 #
+# It also flags a token value on a command line (see TOKEN_ADVICE below). That check runs
+# for a background command too. It is here and not in bash-guard.sh because bash-guard is
+# not registered (its blocks were unhooked), and this is the Bash hook that only advises.
+# After the fact is late for the one call, but the note is what changes the next one.
+#
 # It prints a hookSpecificOutput.additionalContext note, which the agent reads with the
 # tool result. Any error means silence: the hook must never be the thing that fails.
 
@@ -44,6 +49,47 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n\s*\2\s*(?:\n|$)", re.
 RUN_WAIT = re.compile(r"run-wait\b[^|;&\n]*?--timeout\s+(\d+)")
 QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
 
+# A token value in a process's arguments. `ps` shows every process's arguments to every
+# user, and a later `ps` copies them into a transcript. The environment does not show:
+# `GH_TOKEN=$(gh auth token) docker exec -e GH_TOKEN ...` sets the value as the
+# environment of docker and passes only the name, so that form is fine and stays silent.
+# What does put the value in argv:
+#   - `-e NAME=value` / `--env NAME=value` / `--env=NAME=value` (docker, dl, podman ...),
+#     whether the value is a literal, $(gh auth token) or $VAR: the shell expands it first.
+#   - `$(gh auth token)` as an argument anywhere else (`curl -H "Authorization: token
+#     $(gh auth token)"`, `--token $(gh auth token)`), but not as a variable assignment.
+#   - A literal token (ghp_..., github_pat_...): the harness runs the whole command as
+#     `bash -c '<command>'`, so the literal is in that shell's argv, prefix or not.
+TOKEN_ADVICE = (
+    "token-advice: this command put a token value on a command line ({why}). `ps` shows "
+    "every process's arguments to every user, and a later `ps` copies them into a "
+    "transcript. Pass the token by name: export it in the calling environment and pass "
+    "only the name, e.g. `GH_TOKEN=$(gh auth token) docker exec -e GH_TOKEN ...` or "
+    "`export GH_TOKEN; docker exec -e GH_TOKEN ...`. For curl, read the header from a "
+    "file or stdin (`-H @file`, `-K -`)."
+)
+TOKEN_NAME = r"[A-Za-z_]*TOKEN[A-Za-z0-9_]*"
+ENV_ARG = re.compile(r"(?:^|[\s;&|(])(?:-e|--env)(?:\s+|=)(" + TOKEN_NAME + r")=(?=\S)")
+GH_SUB = re.compile(r"\$\(\s*gh\s+auth\s+token\s*\)|`\s*gh\s+auth\s+token\s*`")
+ASSIGN_BEFORE = re.compile(r"(?:^|[\s;&|(])(?:export\s+|local\s+|declare\s+)?\w+=$")
+LITERAL = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{4,}|github_pat_\w{4,})")
+
+
+def token_reason(cmd: str) -> str | None:
+    """Name the first form that puts a token value in some process's argv."""
+    # A literal is in the harness shell's argv even inside a heredoc body: check it raw.
+    raw = cmd
+    cmd = HEREDOC.sub("\n", cmd).replace('"', "").replace("'", "")
+    m = ENV_ARG.search(cmd)
+    if m:
+        return f"-e {m.group(1)}=<value>"
+    for m in GH_SUB.finditer(cmd):
+        if not ASSIGN_BEFORE.search(cmd[: m.start()]):
+            return "$(gh auth token) as an argument"
+    if LITERAL.search(raw):
+        return "a literal token in the command text"
+    return None
+
 
 def code_only(cmd: str) -> str:
     """Drop heredoc bodies and quoted strings: they hold data and prose, not the loop."""
@@ -69,15 +115,23 @@ def main() -> None:
     try:
         data = json.load(sys.stdin)
         tool_input = data.get("tool_input") or {}
-        if data.get("tool_name") != "Bash" or tool_input.get("run_in_background"):
+        if data.get("tool_name") != "Bash":
             return
-        sub = bool(data.get("agent_id"))
-        why = reason(tool_input.get("command") or "", sub)
-        if why is None:
+        cmd = tool_input.get("command") or ""
+        notes = []
+        tok = token_reason(cmd)
+        if tok is not None:
+            notes.append(TOKEN_ADVICE.format(why=tok))
+        if not tool_input.get("run_in_background"):
+            sub = bool(data.get("agent_id"))
+            why = reason(cmd, sub)
+            if why is not None:
+                notes.append((ADVICE_SUB if sub else ADVICE_MAIN).format(why=why))
+        if not notes:
             return
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PostToolUse",
-            "additionalContext": (ADVICE_SUB if sub else ADVICE_MAIN).format(why=why),
+            "additionalContext": "\n\n".join(notes),
         }}))
     except Exception:  # noqa: BLE001 — advice only; never fail the tool call
         return

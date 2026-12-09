@@ -101,6 +101,14 @@
 .claude/scripts/status-line.py
 {{ end -}}
 
+# login-check.sh was a SessionStart hook that named a dead login at session start.
+# It did not cut the retries it was there to cut, and it forked a check at every
+# session start. modify_settings.json replaces `hooks` wholesale, so its
+# registration goes with the next apply; this removes the script itself.
+{{ if .claudecfg -}}
+.claude/hooks/login-check.sh
+{{ end -}}
+
 # ~/.local/bin is applied on every profile (kinisi included — .xdg does not
 # cover it), so these two are ungated. zjcount lost its status-bar slot when the
 # command widget went (see zellij-status-bar.kdl); ralph never had a caller or a

@@ -35,10 +35,6 @@
 #     the host is short of RAM or runs too many Bazel servers; it exits at
 #     once where there is no `dl` (every devcontainer).
 #
-#     login-check.sh is ours, same shape again: a SessionStart warning when the
-#     gcloud application-default token is expired or gh cannot read its token
-#     (locked keyring). Silent when both work; host only.
-#
 #     telemetry.sh is ours as well: one JSONL line per lifecycle event into
 #     ~/.claude/telemetry/, which the usage-review skill reads for timing
 #     metrics. It is on every event except PreToolUse, and it prints nothing,
@@ -58,6 +54,15 @@
 #     blocks or denies, and it is silent for a background command (2026-10-15,
 #     usage-review experiment E011). Since 2026-11-17 it also flags a foreground
 #     run-wait with --timeout < 500 (E019).
+#
+#     wait-advice.sh also flags a token value on a command line (`-e GH_TOKEN=...`,
+#     `$(gh auth token)` as an argument, a literal token): `ps` shows arguments to
+#     every user. Advice only; bash-guard.sh is not registered, so it lives here.
+#
+#     run-script-check.sh is a Stop hook: when the last message tells the user to
+#     run a `~/...sh` script that is missing or not executable, it returns
+#     decision "block" with a reason, so the agent fixes the script. Silent when
+#     stop_hook_active is set, so it fires at most once per turn.
 #
 #     context-advice.sh is a PostToolUse (all tools) hook that only advises: in
 #     a subagent above 150k context it says to write a handoff and return, once
@@ -178,6 +183,11 @@ managed_body=$(cat <<'EOF'
           },
           {
             "type": "command",
+            "command": "[ -x \"$HOME/.claude/hooks/run-script-check.sh\" ] && \"$HOME/.claude/hooks/run-script-check.sh\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "[ -x \"$HOME/.claude/hooks/telemetry.sh\" ] && \"$HOME/.claude/hooks/telemetry.sh\" || true",
             "timeout": 5
           }
@@ -197,11 +207,6 @@ managed_body=$(cat <<'EOF'
             "type": "command",
             "command": "[ -x \"$HOME/.claude/hooks/resource-check.sh\" ] && \"$HOME/.claude/hooks/resource-check.sh\" || true",
             "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "[ -x \"$HOME/.claude/hooks/login-check.sh\" ] && \"$HOME/.claude/hooks/login-check.sh\" || true",
-            "timeout": 10
           },
           {
             "type": "command",
