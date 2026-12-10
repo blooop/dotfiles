@@ -244,6 +244,13 @@ exposed = { kitty = "kitty", kitten = "kitten" }
 channels = ["conda-forge"]
 dependencies = { xdotool = "*" }
 exposed = { xdotool = "xdotool" }
+
+# SolidCraft CAD app (~255 MB). GUI with a desktop shortcut, so .gui only.
+[envs.solidcraft]
+channels = ["conda-forge"]
+dependencies = { solidcraft = "*" }
+exposed = { solidcraft = "solidcraft", solidcraft-cli = "solidcraft-cli", solidcraft-cli-bundle = "solidcraft-cli-bundle" }
+shortcuts = ["solidcraft"]
 {{- end }}
 
 {{- if .toolbox }}
