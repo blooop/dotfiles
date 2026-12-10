@@ -161,7 +161,7 @@ holds: 200 calls at 300k is 60M tokens. Keep the parent context for decisions.
 - **A loop goes to a subagent.** Repeated runs — sim or benchmark iterations, CI
   fix-and-retry, a flaky test run N times — go to one subagent (in the background when
   long) whose brief carries the runner and whose return is a short summary: what ran,
-  what failed, the evidence. That subagent stays small too: at about 150k context it
+  what failed, the evidence. That subagent stays small too: at about 250k context it
   writes its state to a handoff file and returns, and the parent starts a fresh one
   from that file. Put this in the brief.
 - **Wait by notification.** A command that outlives the 10-minute Bash limit runs with
