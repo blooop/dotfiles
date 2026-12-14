@@ -487,7 +487,7 @@ The git configuration (included in DevContainers and Full installations) provide
 
 - **Useful aliases** - `com` (checkout main), `pom` (pull origin main), `cam` (commit -am), `pomp` (pull and push), `pushf` (push --force-with-lease)
 - **Sensible defaults** - Auto-setup remotes, `push.default = simple`
-- **Stacked-PR friendly** - `rebase.updateRefs` (rewrite stacked refs in one rebase) and `rerere` (remember conflict resolutions across restacks)
+- **Stacked-PR friendly** - `rebase.updateRefs` (rewrite stacked refs in one rebase); `rerere` is off (it replayed stale resolutions in silence)
 - **Personal credentials** - Uses Austin Gregg-Smith's git user info on profiles with the `identity` flag (`personal`, `container`); omitted on the `shared` profile so commits made by others on the account can't impersonate you
 - **github.com is cloned over SSH even when the URL says HTTPS** - `[url "git@github.com:"] insteadOf = https://github.com/`, on `personal` hosts only. GitHub rejects a push touching `.github/workflows/**` when the credential is an OAuth token without the `workflow` scope, which `gh auth login` does not grant by default — so an HTTPS remote turns a workflow-file edit into a server-side rejection about scopes. SSH has no scope model. `gh repo clone` already honours `git_protocol = ssh`; this catches the hand-typed `git clone https://...` that was the only way back in
 

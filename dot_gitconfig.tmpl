@@ -71,9 +71,10 @@
 [rebase]
 	updateRefs = true
 
+# rerere off (2026-12-14): it silently replayed stale resolutions and dropped
+# a branch's own changes during a merge.
 [rerere]
-	enabled = true
-	autoupdate = true
+	enabled = false
 
 [submodule]
 	recurse = true

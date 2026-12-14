@@ -28,8 +28,8 @@ branch** (the original branch you started from). Every branch is a real commit t
   diff, so it stays the place to view the whole change.
 - **Interior branches** are named `<top>-1 … <top>-(N-1)` (bottom → top); the original name stays on top.
 - **GitHub PRs are the source of truth for topology** (`baseRefName`/`headRefName`). GitHub auto-retargets
-  a dependent PR to the default branch when its base PR merges. Enabled globally: `rebase.updateRefs`,
-  `rerere.enabled`; `git pushf` = `push --force-with-lease`.
+  a dependent PR to the default branch when its base PR merges. Enabled globally: `rebase.updateRefs`
+  (`rerere` is off: it replayed stale resolutions in silence); `git pushf` = `push --force-with-lease`.
 
 Parse "$ARGUMENTS": first token is the mode (`create` or `sync`). `create` takes a stack size `<N>`.
 
@@ -60,7 +60,6 @@ comment-safe — outdating concentrates on the lines you actually changed. To ke
    lines, rebasing C never shifts C's commented hunks, so C's comments survive.
 3. **Resolve threads as you address them**, so open vs. outdated doesn't pile up ambiguously.
 4. When resolving rebase conflicts, **change only the minimal lines** — don't re-flow unrelated code.
-   `rerere` replays the same minimal resolution on each sync.
 
 ---
 
@@ -117,9 +116,9 @@ Safe to run from any state (mid-review, after new commits, after `main` moved, a
 - Rebase **each branch onto its parent**, bottom → top: parent = `origin/<default>` for the bottom, else
   the local parent branch you just rebased. `git rebase <parent> <branch>`. This propagates a commit made
   on *any* branch up through its descendants, and is a no-op for branches with nothing new upstream. After
-  this pass the top branch holds the full cumulative diff. (`rebase.updateRefs` + `rerere` assist.)
+  this pass the top branch holds the full cumulative diff. (`rebase.updateRefs` assists.)
 - **On conflict (agent value-add):** read conflicted files, resolve keeping each slice's intent scoped to
-  itself, `git add`, `git rebase --continue`. `rerere` records resolutions for next time. If you cannot
+  itself, `git add`, `git rebase --continue`. If you cannot
   resolve confidently, `git rebase --abort`, report which branch failed, and stop.
 
 ### 4. Reconcile PRs
