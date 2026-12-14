@@ -170,7 +170,10 @@ Runner:
   checkout, and tests the unmutated code. Or put the mutant in the dl
   clone itself, run `bm test`, then `git checkout -- <file>`.
 - Give `bm test` one target, `//pkg:target`, never a package name: a
-  package name built 10,716 actions on 2026-10-07.
+  package name built 10,716 actions on 2026-10-07. Put the target directly
+  after `bm test`, and put any flag after the target: with a flag first
+  (`bm test --test_output=errors //t`), bm ignored the target and tested
+  the whole repo (2026-12-14).
 - `docker top` shows host pids. To stop a process in the container, get
   its pid from `docker exec <c> ps`.
 - Your axis agents may run async. Their notices can come to the root session,
