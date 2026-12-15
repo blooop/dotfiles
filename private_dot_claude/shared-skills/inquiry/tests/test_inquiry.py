@@ -201,5 +201,279 @@ class CliTest(unittest.TestCase):
                     os.environ["INQUIRY_LEDGER"] = env
 
 
+KEY = b"k" * 32
+
+
+class RefuterGateTest(unittest.TestCase):
+    """A ledger started with refuter=True holds `end answer` until a refuter turn finds nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "job.log").write_text("start\nwarn: retry 1\nerror: No route to host\nend\n")
+        self.led = inq.Ledger(self.root / ".inquiry" / "ledger.jsonl")
+        self.led.new("why did the job fail", self.root, budget=0, refuter=True)
+        self.cid = self.led.claim("the host was unreachable")
+        self.grep(self.cid, "No route")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def grep(self, cid, pattern, mode="support"):
+        return self.led.check(cid, "grep", {"file": "job.log", "pattern": pattern, "mode": mode})
+
+    def refuter_turn(self, work=lambda: None):
+        self.led.turn_start("refuter", KEY)
+        work()
+        return self.led.turn_end(KEY)
+
+    def test_supported_answer_is_held_and_recorded_as_a_proposal(self):
+        with self.assertRaisesRegex(inq.Held, "refuter"):
+            self.led.end("answer", self.cid, "power-cycle the host")
+        s = self.led.state()
+        self.assertIsNone(s.end)
+        self.assertEqual((s.proposal["answer"], s.proposal["next"]), (self.cid, "power-cycle the host"))
+
+    def test_unsupported_answer_is_refused_not_held(self):
+        other = self.led.claim("disk full")
+        with self.assertRaises(inq.GateError) as cm:
+            self.led.end("answer", other, "x")
+        self.assertNotIsInstance(cm.exception, inq.Held)
+        self.assertIsNone(self.led.state().proposal)
+
+    def test_clean_refuter_turn_opens_the_gate(self):
+        self.assertEqual(self.refuter_turn(), 0)
+        self.led.end("answer", self.cid, "power-cycle the host")
+        self.assertEqual(self.led.state().end["state"], "answer")
+        self.assertEqual(self.led.verify(key=KEY), [])
+
+    def test_a_refuter_turn_that_adds_a_claim_is_not_a_pass(self):
+        found = self.refuter_turn(lambda: self.led.claim("the retry is the real fault"))
+        self.assertEqual(found, 1)
+        with self.assertRaises(inq.Held):
+            self.led.end("answer", self.cid, "x")
+
+    def test_a_status_change_after_the_pass_closes_the_gate_again(self):
+        self.refuter_turn()
+        other = self.led.claim("a retry happened")
+        self.grep(other, "retry")
+        with self.assertRaises(inq.Held):
+            self.led.end("answer", self.cid, "x")
+        self.refuter_turn()
+        self.led.end("answer", self.cid, "x")
+
+    def test_refuter_checks_set_statuses_and_count_as_found(self):
+        found = self.refuter_turn(lambda: self.grep(self.cid, "^end$", mode="refute"))
+        self.assertEqual(found, 1)
+        self.assertEqual(self.led.state().claims[self.cid].status, "refuted")
+
+    def test_a_refuter_check_that_confirms_a_supported_claim_finds_nothing(self):
+        self.assertEqual(self.refuter_turn(lambda: self.grep(self.cid, "No route to")), 0)
+        self.led.end("answer", self.cid, "x")
+        self.assertEqual(self.led.verify(key=KEY), [])
+
+    def test_refuter_cannot_end_and_its_records_are_marked(self):
+        self.led.turn_start("refuter", KEY)
+        rival = self.led.claim("rival")
+        with self.assertRaisesRegex(inq.GateError, "refuter cannot end"):
+            self.led.end("abstain", None, "x")
+        self.led.turn_end(KEY)
+        rec = next(r for r in self.led._records() if r.get("id") == rival)
+        self.assertEqual(rec["by"], "refuter")
+        self.assertIn("(added by the refuter)", self.led.report())
+
+    def test_limits_and_abstain_need_no_refuter(self):
+        self.led.end("limits", None, "look at the host")
+
+    def test_verify_needs_the_key_for_turn_records(self):
+        self.refuter_turn()
+        self.assertTrue(any("key" in p for p in self.led.verify()))
+        self.assertEqual(self.led.verify(key=KEY), [])
+        self.assertTrue(any("turn#" in p for p in self.led.verify(key=b"wrong")))
+
+    def test_verify_catches_a_forged_refuter_pass(self):
+        n = len(self.led._records())
+        with self.led.path.open("a") as f:
+            for i, ev in enumerate(("start", "end")):
+                f.write(json.dumps({"seq": n + i, "ts": 0, "t": "turn", "event": ev,
+                                    "role": "refuter", "found": 0, "mac": "0" * 64}) + "\n")
+        self.led.end("answer", self.cid, "x")  # the gate reads the forged pass...
+        probs = self.led.verify(key=KEY)       # ...and verify catches it
+        self.assertTrue(any("turn#" in p and "forged" in p for p in probs), probs)
+
+    def test_verify_catches_a_hand_written_answer_with_no_pass(self):
+        n = len(self.led._records())
+        with self.led.path.open("a") as f:
+            f.write(json.dumps({"seq": n, "ts": 0, "t": "end", "state": "answer",
+                                "answer": self.cid, "next": "x"}) + "\n")
+        self.assertTrue(any("no clean refuter turn" in p for p in self.led.verify(key=KEY)))
+
+    def test_verify_catches_an_edit_before_a_real_pass(self):
+        self.refuter_turn()
+        lines = self.led.path.read_text().splitlines()
+        lines[1] = lines[1].replace("unreachable", "reachable")
+        self.led.path.write_text("\n".join(lines) + "\n")
+        self.assertTrue(any("turn#" in p for p in self.led.verify(key=KEY)))
+
+    def test_cli_exit_code_for_a_held_answer(self):
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = inq.main(["--ledger", str(self.led.path), "end", "answer", "--answer", self.cid,
+                           "--next", "x"])
+        self.assertEqual(rc, 3)
+        self.assertTrue(err.getvalue().startswith("held:"))
+
+
+class LoopTest(unittest.TestCase):
+    """run_loop with scripted roles in place of `claude -p`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "job.log").write_text("warn: retry 1\nretry ok\nerror: No route to host\n")
+        self.led = inq.Ledger(self.root / ".inquiry" / "ledger.jsonl")
+        self.led.new("why did the job fail", self.root, budget=0, refuter=True)
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def grep(self, cid, pattern, mode="support"):
+        return self.led.check(cid, "grep", {"file": "job.log", "pattern": pattern, "mode": mode})
+
+    def propose(self, cid):
+        try:
+            self.led.end("answer", cid, "next")
+        except inq.GateError:
+            pass
+
+    def loop(self, script, **kw):
+        """script: {role: [callable, ...]}; each callable acts on the ledger and returns a message."""
+        def run_turn(role, prompt, resume):
+            self.calls.append((role, resume, prompt))
+            return script[role].pop(0)()
+        return inq.run_loop(self.led, KEY, inq.Prompts("Q", "", "inquiry"), run_turn, **kw)
+
+    def first_answer(self):
+        cid = self.led.claim("the host was unreachable")
+        self.grep(cid, "No route")
+        self.propose(cid)
+        return "report 1"
+
+    def test_clean_pass_ends_with_the_proposed_answer(self):
+        out = self.loop({"investigator": [self.first_answer], "refuter": [lambda: "nothing"]})
+        self.assertEqual(self.led.state().end["state"], "answer")
+        self.assertEqual((out["report"], out["rounds"], out["ended"]), ("report 1", 1, True))
+        self.assertEqual([(r, res) for r, res, _ in self.calls],
+                         [("investigator", False), ("refuter", False)])
+        self.assertEqual(self.led.verify(key=KEY), [])
+
+    def test_refuter_prompt_has_the_ledger_but_not_the_investigators_message(self):
+        self.loop({"investigator": [self.first_answer], "refuter": [lambda: "nothing"]})
+        prompt = self.calls[1][2]
+        self.assertIn("the host was unreachable", prompt)
+        self.assertNotIn("report 1", prompt)
+
+    def test_a_finding_goes_back_to_the_investigator(self):
+        def refute():
+            self.grep("C1", "retry ok", mode="refute")
+            return "found"
+
+        def give_up():
+            self.led.end("limits", None, "look at the host")
+            return "report 2"
+
+        out = self.loop({"investigator": [self.first_answer, give_up], "refuter": [refute]})
+        self.assertEqual(self.led.state().end["state"], "limits")
+        self.assertEqual(out["report"], "report 2")
+        role, resume, prompt = self.calls[2]
+        self.assertEqual((role, resume), ("investigator", True))
+        self.assertIn("C1", prompt)
+        self.assertIn("refuted", prompt)
+
+    def test_rounds_run_out_and_the_investigator_must_end_without_an_answer(self):
+        def rival():
+            self.led.claim("another rival")
+            return "found"
+
+        def again():
+            self.propose("C1")
+            return "report again"
+
+        def last():
+            self.led.end("abstain", None, "ask")
+            return "final"
+
+        out = self.loop({"investigator": [self.first_answer, again, last], "refuter": [rival, rival]},
+                        max_rounds=2)
+        self.assertEqual((out["rounds"], out["report"]), (2, "final"))
+        self.assertEqual(self.led.state().end["state"], "abstain")
+        self.assertIn("limits", self.calls[-1][2])
+
+    def test_limits_at_once_needs_no_refuter(self):
+        def limits():
+            self.led.end("limits", None, "look")
+            return "r"
+
+        out = self.loop({"investigator": [limits], "refuter": []})
+        self.assertEqual((out["rounds"], out["ended"]), (0, True))
+
+    def test_an_investigator_that_does_not_end_is_asked_once_more(self):
+        out = self.loop({"investigator": [lambda: "thinking", lambda: "still"], "refuter": []})
+        self.assertFalse(out["ended"])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_crashed_refuter_turn_is_closed_and_is_no_pass(self):
+        def crash():
+            raise RuntimeError("the model call failed")
+
+        with self.assertRaises(RuntimeError):
+            self.loop({"investigator": [self.first_answer], "refuter": [crash]})
+        s = self.led.state()
+        self.assertIsNone(s.turn)
+        self.assertIsNone(s.end)
+        with self.assertRaises(inq.Held):
+            self.led.end("answer", "C1", "x")
+
+
+class AgentCommandTest(unittest.TestCase):
+    def test_command_line_for_each_role(self):
+        cmd = inq.agent_cmd("refuter", model="opus", session="S", resume=False,
+                            wrap="box --cfg cfg-{role} --", claude_args="--tools Bash,Read")
+        self.assertEqual(cmd[:4], ["box", "--cfg", "cfg-refuter", "--"])
+        self.assertIn("opus", cmd)
+        self.assertEqual(cmd[cmd.index("--session-id") + 1], "S")
+        self.assertIn("--tools", cmd)
+        again = inq.agent_cmd("investigator", model="sonnet", session="S", resume=True, wrap="",
+                              claude_args="")
+        self.assertEqual(again[again.index("--resume") + 1], "S")
+        self.assertNotIn("--session-id", again)
+
+    def test_result_is_read_from_the_stream(self):
+        stream = "\n".join([json.dumps({"type": "system"}), "not json", json.dumps(
+            {"type": "result", "result": "the report", "num_turns": 4, "total_cost_usd": 0.5,
+             "usage": {"input_tokens": 10, "cache_read_input_tokens": 100,
+                       "cache_creation_input_tokens": 20, "output_tokens": 7}})])
+        text, usage = inq.read_result(stream)
+        self.assertEqual(text, "the report")
+        self.assertEqual((usage["input_tokens"], usage["output_tokens"], usage["turns"]), (130, 7, 4))
+
+
+    def test_watch_prints_text_and_tool_calls_until_the_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "00-refuter.jsonl")
+            log.write_text("\n".join(json.dumps(e) for e in [
+                {"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": "I read the log."},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "grep -n err a.log"}}]}},
+                {"type": "user", "message": {"content": []}},
+                {"type": "result", "num_turns": 2}]) + "\n")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                inq.watch(log, timeout=5, poll=0.01)
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["I read the log.", "  $ Bash: grep -n err a.log", "-- turn done (2 steps) --"])
+
+
 if __name__ == "__main__":
     unittest.main()

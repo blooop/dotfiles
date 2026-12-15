@@ -33,6 +33,21 @@ claim; only a checker's verdict is a finding.
    with their citations; open claims are "not known". Run `inquiry verify` first; done when it
    prints `ok`.
 
+## Loop with a refuter
+
+When a wrong answer costs much more than the tokens (a rig booking, a release, a wrong fix
+that ships), run the inquiry as two roles: `inquiry loop "<the question>"`. It runs an
+investigator and a refuter as `claude -p` turns. The refuter starts in a fresh context, on
+another model, with only the ledger and the evidence, and tries to break the proposed answer.
+`inquiry loop --help` gives the flags (`--investigator-model`, `--refuter-model`,
+`--max-rounds`, `--context`, `--wrap` for a sandbox, `--herdr` to watch each role in a pane).
+
+- In a loop ledger `end answer` is held (exit code 3) until a refuter turn after the last
+  status change added no claim and changed no status. A held answer is a proposal: follow
+  what the tool prints, and do not look for a way round it.
+- The roles share only the ledger. Never prompt the other role or read its transcript.
+- `inquiry verify` checks that the loop itself wrote each turn record. Done when it prints `ok`.
+
 ## Rules
 
 - The gate is the point: a status comes only from `inquiry check`. Write a guess as an open
