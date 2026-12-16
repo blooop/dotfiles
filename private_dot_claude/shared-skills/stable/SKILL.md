@@ -148,3 +148,27 @@ Build the fix red first with the `tdd` skill: a failing check that reproduces th
 finding, then the change that turns it green. The runner is
 `dl kinisi-robotics/kinisi_ros@<branch>`, and commits happen inside that container.
 Open the PR with the `pr` skill, and link the run and the finding in its body.
+
+### Fixes in subagents
+
+Give each root cause to one subagent, and start no second subagent on a cause that already
+has one. A subagent that is resumed keeps its context; start a new one only from a handoff
+file, when the old one returned at about 150k context.
+
+The parent waits for long runs, not the subagent. A foreground wait costs the subagent one
+full-context turn every 170 s: on 2026-12-15, fix subagents spent about 25M tokens on waits
+in one `/stable` session. Put this in each fix subagent's brief, in place of the global rule
+that a subagent waits in 170 s foreground calls:
+
+> A wait under 10 min: `~/.claude/scripts/run-wait --timeout 170 --every 30 -- <check>` in
+> the foreground, with the Bash `timeout` at 175000. A longer wait (a CI run, an SPRT batch,
+> a sim run): write a check script in your scratchpad that exits 0 when the wait is over,
+> write your state to your handoff file, and return. Make the last line of your result
+> exactly `WAIT <absolute path of the check script> <timeout in s>`. The parent waits and
+> resumes you with SendMessage. A local run that you start goes in the background with its
+> pid in the check (`run-wait --pid`), so the wait stops when the run dies.
+
+When a result ends in `WAIT <script> <timeout>`, run
+`~/.claude/scripts/run-wait --timeout <timeout> --every 120 -- <script>` with
+`run_in_background`, end your turn, and resume that subagent with SendMessage when the wait
+exits. That subagent has not stalled.

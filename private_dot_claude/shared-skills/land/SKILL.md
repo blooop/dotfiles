@@ -103,8 +103,16 @@ Start one background `general-purpose` subagent per chain that has a landing top
 the chain, the roles, the landing and the ledger path filled in. Tell the user how long to
 expect: one CI run is about 70 min, and a chain needs one to three runs.
 
-While workers run, keep the heartbeat from the global CLAUDE.md going. A worker that returns
-"waiting" has stalled: resume it with SendMessage and tell it to wait in the foreground.
+A worker hands each long wait (a CI run, an auto-merge) back to you, because a foreground wait
+costs the worker one full-context turn every 170 s. Its result then ends in
+`WAIT <check script> <timeout>`. That worker has not stalled: run
+`~/.claude/scripts/run-wait --timeout <timeout> --every 120 -- <check script>` with
+`run_in_background`, and end your turn. When the wait exits, resume that worker with
+SendMessage: "the wait ended with exit <code>; go on". Exit 124 means it timed out: look at
+the run, then resume the worker or start a new wait. A worker that returns "waiting" with no
+`WAIT` line has stalled: resume it and tell it to use the `WAIT` hand-back.
+
+While workers run, keep the heartbeat from the global CLAUDE.md going.
 
 Done when every worker has returned a final state.
 

@@ -116,13 +116,27 @@ do not merge. Report it as the block.
 
 ## Waiting
 
-You cannot end your turn to wait; a turn that ends is a stall. Wait in foreground calls of
-170 s: `~/.claude/scripts/run-wait --timeout 170 --every 30 -- sh -c '<check>'`, with the Bash
-`timeout` at 175000. The harness moves a Bash call over 180 s to the background, so a longer
-window turns into a stall (2026-11-20). Repeat it only on exit 124. The check exits 0 when the PR is `MERGED`, or
-when any required check is `FAILURE`. Never use `sleep` or `until` loops, `gh run watch`, or
-`--watch` without `--interval 60`. All sessions share one GitHub API quota. Do not start
-background agents; any subagent of yours runs in the foreground.
+The parent waits for CI, not you. Each wait call re-reads your whole context, so a 70-min
+CI run in 170 s windows costs about 25 turns at about 120k each (2026-12-15: `/land` and
+`/stable` workers spent 25–34M tokens a session on waits). This section replaces the global
+rule that a subagent waits in 170 s foreground calls.
+
+- **Short wait** (under 10 min: a push to settle, a check to start, a local command):
+  wait in the foreground with `~/.claude/scripts/run-wait --timeout 170 --every 30 -- sh -c
+  '<check>'` and the Bash `timeout` at 175000. Repeat it only on exit 124.
+- **Long wait** (a CI run, an auto-merge, anything over 10 min): hand it to the parent.
+  1. Write a check script in your scratchpad. It exits 0 when the wait is over: the PR is
+     `MERGED`, or any required check is `FAILURE`, or no check is pending. Make it one or two
+     `gh` calls, because every session shares one GitHub API quota.
+  2. Write your state to your section of the ledger file: the PR, the head SHA, the run link,
+     and the next step for each result.
+  3. Return. Make the last line of your result exactly
+     `WAIT <absolute path of the check script> <timeout in s>`.
+  The parent runs the check in the background and resumes you with SendMessage when it exits.
+  Your context stays. On resume, run the check once more, then go on.
+
+Never use `sleep` or `until` loops, `gh run watch`, or `--watch` without `--interval 60`.
+Do not start background agents; any subagent of yours runs in the foreground.
 
 ## Rules from the user's global instructions
 
