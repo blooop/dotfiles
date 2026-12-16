@@ -1,6 +1,6 @@
 ---
 name: review-self
-description: "Adversarially review your own branch — try to break the change, prove each defect with a failing test, fix it, and push. Fixes go in as commits, never as PR comments. Use when the user asks to review their own work, a branch they wrote, or uncommitted changes they made, to find and fix problems in what they just wrote, or runs `/review-self [branch|PR|stack]`. Not for a branch someone else wrote: that is `review-other`."
+description: "Adversarially review your own branch — try to break the change, prove each defect with a failing test, fix it, and push. Fixes go in as commits, never as PR comments. Use when the user asks to review their own work, a branch they wrote, or uncommitted changes they made, to find and fix problems in what they just wrote, or runs `/review-self [branch|PR|stack] [question]` (a question never replaces the review; it is answered at the end). Not for a branch someone else wrote: that is `review-other`."
 context: fork
 agent: general-purpose
 ---
@@ -18,7 +18,21 @@ it is something to fix. Nothing here posts a PR comment.
 
 This skill runs as a forked subagent: it sees this file and its argument, never
 the conversation that invoked it. The argument names the branch, the PR, or a
-stack of PRs, and it is the whole brief. With no argument, use the current
+stack of PRs, and it is the whole brief.
+
+**A question in the argument never replaces the review.** When the argument
+holds a PR, branch or stack and also free text (`/review-self <PR> what is the
+retention for these files?`), split it: the first token that names a PR, URL
+or branch is the target; the rest is the question. When the argument is only
+free text, the target is the current branch and all of it is the question. Run
+the full review and fixes as usual, and keep the question in mind as you read
+the change: it often names the part the user doubts, so attack that part
+first. Answer the question in its own section at the end of the report, with
+the evidence (file:line, command output, a test). When a fix changes the
+answer, give the answer after the fix. A question that asks for a change
+("should this also handle X?") is a finding to prove and fix like any other.
+
+With no argument, use the current
 branch of the working directory. When the working directory is not that repo,
 find the local checkout whose `origin` is the PR's repo and whose branch is the
 PR's head, and work there; with none, clone the repo fresh into a new directory
@@ -384,3 +398,7 @@ cherry-pick conflicted, and whether its agent resolved it or redid it, and the C
 still red and whose, or not watched, with the state at push time.
 Then what you attacked and found solid — a self-review that lists only wins hides how much of
 the change was actually examined — and anything escalated above.
+
+When the argument held a question, end with an **Answer** section: the
+question in one line, the answer, and its evidence. Never omit it, and never
+let the answer take the place of the review above it.
