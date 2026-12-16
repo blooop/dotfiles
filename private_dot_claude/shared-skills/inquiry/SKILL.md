@@ -46,6 +46,9 @@ another model, with only the ledger and the evidence, and tries to break the pro
   status change added no claim and changed no status. A held answer is a proposal: follow
   what the tool prints, and do not look for a way round it.
 - The roles share only the ledger. Never prompt the other role or read its transcript.
+- `inquiry loop --continue --report FILE` goes on from a loop ledger that already holds a
+  proposed answer: the refuter takes the first turn, and a later investigator turn starts a
+  fresh session that gets the report.
 - `inquiry verify` checks that the loop itself wrote each turn record. Done when it prints `ok`.
 
 ## Rules

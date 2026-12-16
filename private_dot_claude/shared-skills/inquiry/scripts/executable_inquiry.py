@@ -525,6 +525,18 @@ so can you. Make more checks if they can settle it. Then end again with `{tool} 
 `{tool} end limits` or `{tool} end abstain`, and write your complete final report again from
 `{tool} report`. State as established only what still holds."""
 
+CONTINUED = """You investigate this question: {question}
+{context}
+The inquiry ledger is kept with the tool `{tool}` (run `{tool} --help`). It has a gate: only a
+checker can mark a claim supported or refuted. Your earlier turn ended with this report:
+<<<
+{report}
+>>>
+
+{followup}
+Keep the format of the report above.
+"""
+
 NUDGE = """The inquiry has not ended. End it now with `{tool} end answer`, `{tool} end limits` or
 `{tool} end abstain`, then write your complete final report from `{tool} report`."""
 
@@ -562,16 +574,28 @@ class Prompts:
                 rows.append(f"- {r['claim']} is now {r['status']} ({r.get('because', '')})")
         return FOLLOWUP.format(changes="\n".join(rows) or "- nothing", tool=self.tool)
 
+    def continued(self, report: str, followup: str) -> str:
+        """The first investigator turn of a continued loop: a fresh session, so it gets the
+        report of the turn that proposed the answer."""
+        return CONTINUED.format(question=self.question, context=self.context, tool=self.tool,
+                                report=report, followup=followup)
 
-def run_loop(led: "Ledger", key: bytes, prompts: Prompts, run_turn, max_rounds: int = 2) -> dict:
+
+def run_loop(led: "Ledger", key: bytes, prompts: Prompts, run_turn, max_rounds: int = 2,
+             report: str | None = None) -> dict:
     """Run the roles in turn until the inquiry ends.
 
     run_turn(role, prompt, resume) runs one turn and returns the role's final message. The
     investigator keeps its context between turns (resume=True); each refuter turn is fresh.
     A refuter turn that found nothing ends the inquiry with the held answer. After
     `max_rounds` refuter turns without a pass, the investigator must end without an answer.
+
+    With `report`, the ledger already holds a proposal and the loop starts at the refuter; the
+    first investigator turn is then a fresh session that gets this report.
     """
-    report = run_turn("investigator", prompts.investigator(), False)
+    ran = report is None  # an investigator session exists to resume
+    if ran:
+        report = run_turn("investigator", prompts.investigator(), False)
     rounds, nudged = 0, False
     while True:
         s = led.state()
@@ -599,7 +623,10 @@ def run_loop(led: "Ledger", key: bytes, prompts: Prompts, run_turn, max_rounds: 
         if found == 0:
             led.end("answer", prop["answer"], prop["next"])
             break
-        report = run_turn("investigator", prompts.followup(led._records()[mark:-1]), True)
+        followup = prompts.followup(led._records()[mark:-1])
+        report = run_turn("investigator", followup if ran else prompts.continued(report, followup),
+                          ran)
+        ran = True
     end = led.state().end
     return {"ended": end is not None, "state": end["state"] if end else None, "rounds": rounds,
             "report": report}
@@ -654,11 +681,19 @@ def loop_main(a, led: "Ledger", root: Path) -> int:
     logs = Path(a.log_dir) if a.log_dir else kf.parent.parent / "loops" / kf.stem
     for d in (kf.parent, logs):
         d.mkdir(parents=True, exist_ok=True)
-    kf.touch(mode=0o600)
-    kf.write_text(os.urandom(32).hex())
-    key = bytes.fromhex(kf.read_text())
-    led.new(a.question, root, a.budget, refuter=True)
     read = lambda f: Path(f).read_text() if f else ""
+    report = None
+    if a.continue_:
+        s = led.state()
+        if not (s.refuter and not s.end and s.proposal and s.proposal["seq"] > s.last_status):
+            raise GateError("--continue needs an open loop ledger that holds a proposed answer")
+        report = read(a.report) or led.report()
+    if not (a.continue_ and kf.is_file()):  # a continued loop keeps a key it already has
+        kf.touch(mode=0o600)
+        kf.write_text(os.urandom(32).hex())
+    key = bytes.fromhex(kf.read_text())
+    if not a.continue_:
+        led.new(a.question, root, a.budget, refuter=True)
     tool = a.tool or self_cmd()
     prompts = Prompts(a.question, read(a.context), tool, read(a.investigator_prompt))
     models = {"investigator": a.investigator_model, "refuter": a.refuter_model}
@@ -695,7 +730,7 @@ def loop_main(a, led: "Ledger", root: Path) -> int:
         return text
 
     try:
-        out = run_loop(led, key, prompts, run_turn, a.max_rounds)
+        out = run_loop(led, key, prompts, run_turn, a.max_rounds, report)
     except RuntimeError as err:
         print(f"[inquiry loop] stopped: {err}", file=sys.stderr)
         return 1
@@ -869,6 +904,11 @@ def main(argv: list[str] | None = None) -> int:
     lp.add_argument("--log-dir", help="where the turn transcripts go (keep it outside the root)")
     lp.add_argument("--key-file", help="where to write the loop's key (keep it outside the root)")
     lp.add_argument("--turn-timeout", type=float, default=1800)
+    lp.add_argument("--continue", dest="continue_", action="store_true",
+                    help="go on from a loop ledger that holds a proposed answer: start at the "
+                    "refuter, and give a later investigator turn a fresh session")
+    lp.add_argument("--report", metavar="FILE",
+                    help="with --continue: the report that came with the proposal")
     lp.add_argument("--herdr", action="store_true", help="show each role's turn in a herdr pane")
     w = sub.add_parser("watch", help="follow one loop turn's transcript in plain lines")
     w.add_argument("log")

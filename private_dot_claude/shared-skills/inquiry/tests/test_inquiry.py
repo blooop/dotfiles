@@ -435,6 +435,92 @@ class LoopTest(unittest.TestCase):
         with self.assertRaises(inq.Held):
             self.led.end("answer", "C1", "x")
 
+    def test_continue_starts_at_the_refuter_and_a_pass_ends_with_the_proposal(self):
+        self.first_answer()
+        self.assertEqual(self.led.verify(key=KEY), [])  # a proposal with no turn records yet
+        out = self.loop({"investigator": [], "refuter": [lambda: "nothing"]}, report="report 0")
+        self.assertEqual([(r, res) for r, res, _ in self.calls], [("refuter", False)])
+        self.assertEqual((self.led.state().end["state"], out["report"]), ("answer", "report 0"))
+        self.assertEqual(self.led.verify(key=KEY), [])
+
+    def test_continue_sends_a_finding_to_a_fresh_investigator_with_the_report(self):
+        self.first_answer()
+
+        def refute():
+            self.grep("C1", "retry ok", mode="refute")
+            return "found"
+
+        def again():
+            self.led.claim("another rival")
+            return "found"
+
+        def repropose():
+            self.grep("C1", "No route")
+            self.propose("C1")
+            return "report 1"
+
+        def last():
+            self.led.end("limits", None, "look at the host")
+            return "final"
+
+        out = self.loop({"investigator": [repropose, last], "refuter": [refute, again]},
+                        report="report 0", max_rounds=2)
+        self.assertEqual([(r, res) for r, res, _ in self.calls],
+                         [("refuter", False), ("investigator", False), ("refuter", False),
+                          ("investigator", True)])
+        prompt = self.calls[1][2]
+        for text in ("Q", "report 0", "A refuter took a turn", "refuted", "inquiry status"):
+            self.assertIn(text, prompt)
+        self.assertEqual((out["report"], self.led.state().end["state"]), ("final", "limits"))
+        self.assertIn("A refuter took a turn", self.calls[3][2])
+        self.assertNotIn("report 0", self.calls[3][2])  # resumed: the session has the report
+        self.assertEqual(self.led.verify(key=KEY), [])
+
+
+class ContinueCliTest(unittest.TestCase):
+    """`inquiry loop --continue` on a ledger that already holds a proposal."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name, "work")
+        self.root.mkdir()
+        (self.root / "job.log").write_text("error: No route to host\n")
+        self.led = inq.Ledger(self.root / "ledger.jsonl")
+        self.led.new("why did the job fail", self.root, budget=0, refuter=True)
+        self.claude = Path(self.tmp.name, "claude")
+        self.claude.write_text("#!/bin/sh\ncat > /dev/null\n"
+                               "echo '{\"type\": \"result\", \"result\": \"REFUTER: nothing found\"}'\n")
+        self.claude.chmod(0o755)
+        self.key = Path(self.tmp.name, "key")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_loop(self):
+        logs = Path(self.tmp.name, "logs")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = inq.main(["--ledger", str(self.led.path), "loop", "why did the job fail",
+                           "--continue", "--root", str(self.root), "--claude", str(self.claude),
+                           "--key-file", str(self.key), "--log-dir", str(logs)])
+        return rc, sorted(p.name for p in logs.glob("*.prompt.md")) if logs.exists() else []
+
+    def test_continue_runs_the_refuter_on_the_held_answer(self):
+        cid = self.led.claim("the host was unreachable")
+        self.led.check(cid, "grep", {"file": "job.log", "pattern": "No route", "mode": "support"})
+        with self.assertRaises(inq.Held):
+            self.led.end("answer", cid, "power-cycle the host")
+        rc, prompts = self.run_loop()
+        self.assertEqual((rc, prompts), (0, ["00-refuter.prompt.md"]))
+        self.assertEqual(self.led.state().end["state"], "answer")
+        self.assertEqual(self.led.verify(key=bytes.fromhex(self.key.read_text())), [])
+
+    def test_continue_without_a_proposal_is_refused(self):
+        self.led.claim("the host was unreachable")
+        before = self.led.path.read_text()
+        rc, prompts = self.run_loop()
+        self.assertEqual((rc, prompts), (2, []))
+        self.assertEqual(self.led.path.read_text(), before)
+
 
 class AgentCommandTest(unittest.TestCase):
     def test_command_line_for_each_role(self):
