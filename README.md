@@ -17,7 +17,7 @@ names. The matrix lives in one place: `.chezmoi.toml.tmpl`.
 | `identity` | ✓ | ✗ | ✓ | ✗ | git user name/email |
 | `gui` | ✓ | ✗ | ✗ | ✗ | Kitty, nerd fonts, uhk-agent |
 | `heavy` | ✓ | ✗ | ✗ | ✗ | rust, nodejs, devpod, ccache, yq, lazydocker |
-| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip, rclone, bitwarden-cli; the Drive mount unit |
+| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip, nvtop, rclone, bitwarden-cli; the Drive mount unit |
 | `monitor` | ✓ | ✓ | ✗ | ✗ | htop, btop |
 | `agents` | ✓ | ✓ | ✗ | ✗ | codex config (`~/.codex`, `~/AGENTS.md`); codex itself is not installed |
 | `toolbox` | ✓ | ✓ | ✗ | ✗ | the interactive toolbox — ripgrep, fd, zoxide, broot, vim, lazygit, tuicr, xclip, prek, go, herdr, wf, devlaunch |
@@ -471,7 +471,7 @@ Eight envs, and the bar for adding one is "the floor stops working without it":
   - **Prompt** - [flyline](#flyline-the-prompt-line-editor), a readline replacement. The one entry here that is not a pixi package and not a program: it is a bash loadable builtin, so `.chezmoiexternal.toml` fetches a pinned `.so` and `.bash_env` `enable -f`s it
   - **Management** - prek
   - **Utilities** - go (xclip is shared with `editor`, above)
-- **`host`** - git, git-lfs, openssh, curl, unzip, speedtest-go, rclone and the [Google Drive mount](#google-drive-mount), bitwarden-cli (`bw`), `nvidia-upgrades` script
+- **`host`** - git, git-lfs, openssh, curl, unzip, nvtop, speedtest-go, rclone and the [Google Drive mount](#google-drive-mount), bitwarden-cli (`bw`), `nvidia-upgrades` script
 - **`monitor`** - htop, btop
 - **`editor`** - neovim (+ full config), on personal machines and containers. 1.1GB, because nvim-treesitter compiles its parsers and so the env carries gcc/gxx; `shared` uses the toolbox's vim instead
 - **`toolbox` or `editor`** - xclip, installed wherever there is an editor to yank from. It cannot work in a `dl` container — it is an X11 client and nothing forwards a display there — so nvim falls back to OSC 52 (see [Clipboard](#clipboard)) and the shell uses [`clip`](#clip-copying-from-the-shell), which makes the same choice

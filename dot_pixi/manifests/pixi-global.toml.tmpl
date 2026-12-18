@@ -172,6 +172,13 @@ channels = ["conda-forge"]
 dependencies = { unzip = "*" }
 exposed = { unzip = "unzip" }
 
+# GPU monitor (NVIDIA, AMD, Intel). Under .host because a container has no GPU
+# of its own to watch.
+[envs.nvtop]
+channels = ["conda-forge"]
+dependencies = { nvtop = "*" }
+exposed = { nvtop = "nvtop" }
+
 [envs.speedtest-go]
 channels = ["https://prefix.dev/blooop"]
 dependencies = { speedtest-go = "*" }
