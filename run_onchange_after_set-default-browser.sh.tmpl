@@ -1,0 +1,43 @@
+#!/bin/bash
+{{ if .gui -}}
+# Makes Google Chrome the default browser for GTK and other freedesktop apps,
+# which read ~/.config/mimeapps.list. Xfce's own "preferred applications"
+# (exo-open, and xdg-open under Xfce) read helpers.rc instead, and
+# dot_config/xfce4/helpers.rc already sets WebBrowser=google-chrome there.
+#
+# Chrome is a .deb that the machine setup installs with sudo, before the
+# dotfiles. Where it is not installed this script changes nothing. The line
+# below puts Chrome's presence into the rendered script, so run_onchange runs
+# the script again on the first apply after Chrome arrives:
+# chrome: {{ if stat "/usr/share/applications/google-chrome.desktop" }}present{{ else }}absent{{ end }}
+#
+# xdg-mime edits only the lines it sets, so the other associations in
+# mimeapps.list stay as they are.
+
+set -euo pipefail
+
+DESKTOP=google-chrome.desktop
+
+found=""
+for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share /usr/share; do
+    if [ -f "$dir/applications/$DESKTOP" ]; then
+        found="$dir/applications/$DESKTOP"
+        break
+    fi
+done
+if [ -z "$found" ]; then
+    echo "Google Chrome is not installed — leaving the default browser as it is"
+    exit 0
+fi
+if ! command -v xdg-mime >/dev/null 2>&1; then
+    echo "xdg-mime not found — leaving the default browser as it is"
+    exit 0
+fi
+
+for type in x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml; do
+    xdg-mime default "$DESKTOP" "$type"
+done
+{{ else -}}
+# No default browser on this profile ({{ .profile }}, no gui).
+exit 0
+{{ end -}}
