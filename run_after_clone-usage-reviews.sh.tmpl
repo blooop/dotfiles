@@ -1,0 +1,94 @@
+{{ if and .identity .claudecfg .toolbox -}}
+#!/bin/bash
+# Clone the usage-review skill's reports and experiment ledger, kept in a
+# PRIVATE repo (blooop/usage-reviews) so every machine reviews against the same
+# ledger. Only where there is a git identity to reach it, only where
+# ~/.claude is ours, and only off the container classes (.toolbox): the
+# telemetry a review reads is the host's, so a container has nothing to review.
+# The skill itself pulls before a review and pushes after one; this script only makes sure the clone exists, and keeps it from going
+# more than a week stale -- what the old external's refreshPeriod did. The
+# shebang sits inside the gate so that elsewhere this renders empty and chezmoi
+# skips it, instead of starting a shell that does nothing on every apply.
+#
+# A run_ script rather than the `git-repo` external it used to be, because an
+# external cannot fail softly. The clone goes over SSH, and when the agent is
+# missing or dead -- a container with no forwarded socket, a host whose
+# ~/.ssh/agent.sock refuses connections -- the external failed, `chezmoi init
+# --apply` aborted, and install.sh (which runs under `set -e`) never reached
+# `pixi global sync`. A new devcontainer lost its whole tool floor over a repo
+# that only one skill reads, and only when someone runs it. Here a failure is a
+# warning and the apply carries on.
+#
+# BatchMode and the timeout are what make "fails softly" also mean "fails
+# fast": with no agent ssh would otherwise ask for a passphrase or a host key on
+# whatever tty it can find, and an install with nobody watching would hang.
+#
+# Plain run_after_, not run_onchange_: a run_onchange script that warned would
+# record the same hash a success does, so a machine that missed the clone once
+# would never retry it. This runs on every apply and returns at once when the
+# clone is present and fresh. Never in .chezmoiremove: retiring the external
+# left the existing clones in place, and they are this script's to keep.
+
+set -uo pipefail
+
+dest="$HOME/.claude/usage-reviews"
+url="git@github.com:blooop/usage-reviews.git"
+export GIT_TERMINAL_PROMPT=0
+# A new machine has no github.com line in known_hosts, and BatchMode refuses an
+# unknown host key, so the clone failed even with a working key. The fix is
+# GitHub's published host keys (the ssh_keys of https://api.github.com/meta),
+# added as one more global known_hosts file for this clone only. Not
+# StrictHostKeyChecking=accept-new: that trusts whatever answers as github.com
+# on the first apply, nobody sees the fingerprint, and it writes that key into
+# ~/.ssh/known_hosts for every later ssh to GitHub. With "yes" this script
+# writes nothing there. A key the user already trusts in known_hosts still
+# works. If GitHub rotates a key, the clone warns until these lines move.
+pinned=$(mktemp)
+trap 'rm -f "$pinned"' EXIT
+cat >"$pinned" <<'EOF'
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+EOF
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o 'GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2 $pinned'"
+
+limit() {
+    if command -v timeout >/dev/null 2>&1; then timeout 60 "$@"; else "$@"; fi
+}
+
+warn() {
+    echo "WARNING: $1 — the usage-review skill has no ledger until it does." >&2
+    echo "         Log in to GitHub with an SSH key (gh auth login), or fix the SSH agent, then run chezmoi apply again," >&2
+    echo "         or: git clone $url $dest" >&2
+}
+
+if [[ -d "$dest/.git" ]]; then
+    # Weekly, as refreshPeriod = "168h" was. FETCH_HEAD is touched by every
+    # fetch and pull, the skill's own included; a fresh clone has none yet.
+    stamp="$dest/.git/FETCH_HEAD"
+    [[ -f "$stamp" ]] || stamp="$dest/.git/HEAD"
+    if [[ -n "$(find "$stamp" -mmin +$((7 * 24 * 60)) 2>/dev/null)" ]]; then
+        limit git -C "$dest" pull --ff-only --quiet ||
+            echo "WARNING: could not refresh $dest; it stays as it is." >&2
+    fi
+    exit 0
+fi
+
+if [[ -e "$dest" ]]; then
+    warn "$dest exists but is not a git clone; leaving it alone"
+    exit 0
+fi
+
+# Into a sibling first, so a clone the timeout cuts short never leaves a
+# half-written directory that the [[ -d .git ]] check above would mistake for
+# a clone on the next apply.
+mkdir -p "$(dirname "$dest")"
+tmp="$dest.partial.$$"
+rm -rf "$tmp"
+if limit git clone --quiet "$url" "$tmp" && mv "$tmp" "$dest"; then
+    exit 0
+fi
+rm -rf "$tmp"
+warn "could not clone $url into $dest"
+exit 0
+{{ end -}}
