@@ -34,11 +34,23 @@ set -uo pipefail
 dest="$HOME/.claude/usage-reviews"
 url="git@github.com:blooop/usage-reviews.git"
 export GIT_TERMINAL_PROMPT=0
-# accept-new: a new machine has no github.com line in known_hosts, and
-# BatchMode refuses an unknown host key, so the clone failed even with a
-# working key. accept-new records the key on first contact and still refuses a
-# key that changed.
-export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
+# A new machine has no github.com line in known_hosts, and BatchMode refuses an
+# unknown host key, so the clone failed even with a working key. The fix is
+# GitHub's published host keys (the ssh_keys of https://api.github.com/meta),
+# added as one more global known_hosts file for this clone only. Not
+# StrictHostKeyChecking=accept-new: that trusts whatever answers as github.com
+# on the first apply, nobody sees the fingerprint, and it writes that key into
+# ~/.ssh/known_hosts for every later ssh to GitHub. With "yes" this script
+# writes nothing there. A key the user already trusts in known_hosts still
+# works. If GitHub rotates a key, the clone warns until these lines move.
+pinned=$(mktemp)
+trap 'rm -f "$pinned"' EXIT
+cat >"$pinned" <<'EOF'
+github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+EOF
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o 'GlobalKnownHostsFile=/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts2 $pinned'"
 
 limit() {
     if command -v timeout >/dev/null 2>&1; then timeout 60 "$@"; else "$@"; fi
