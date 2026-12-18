@@ -9,6 +9,8 @@ Usage:  gcloud-sync                  check here; log in if dead; push to the oth
         gcloud-sync status           check every machine, change nothing
         gcloud-sync auto             timer mode: if this machine is dead and another
                                      is alive, copy from it. Never opens a browser.
+                                     When every machine is dead, it sends one desktop
+                                     notification (notify-send) until a login is alive.
 
 Machines: GCLOUD_SYNC_HOSTS (space separated), default "ags-beast ags-rz09". The
 machine you run on is found by hostname and skipped as a peer.
@@ -305,6 +307,30 @@ def push(payload):
     return failed
 
 
+def notify_dead(dead):
+    """Tell the person at the desk, once per dead login, that every machine is dead.
+
+    Agents learn of a dead login only from a 403 in the middle of a build. A desktop
+    notice lets the person log in again before that. The flag file keeps the notice
+    to one per death; the next alive check removes it.
+    """
+    flag = os.path.expanduser("~/.cache/gcloud-sync/dead-notified")
+    if not dead:
+        if os.path.exists(flag):
+            os.remove(flag)
+        return
+    if os.path.exists(flag):
+        return
+    try:
+        subprocess.run(["notify-send", "--urgency=critical", "--app-name=gcloud-sync",
+                        "gcloud login is dead on every machine",
+                        "Run: gcloud-sync --login"], check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return
+    os.makedirs(os.path.dirname(flag), exist_ok=True)
+    open(flag, "w").close()
+
+
 def main(argv):
     verb = argv[0] if argv else ""
     if verb in ("_check", "_export", "_import"):
@@ -320,14 +346,17 @@ def main(argv):
     if verb == "auto":
         here = check(me())
         if alive(here):
+            notify_dead(False)
             return 0
         for host in peers():
             c = check(host)
             if alive(c):
                 local("_import", stdin=remote(host, "_export"))
                 line(me(), check(me()), f"pulled from {host}")
+                notify_dead(False)
                 return 0
         line(me(), here, "no machine alive; run gcloud-sync in a terminal")
+        notify_dead(True)
         return 1
     if verb not in ("", "--login"):
         raise SystemExit(f"gcloud-sync: unknown argument {verb!r} (try --help)")

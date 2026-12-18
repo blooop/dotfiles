@@ -132,6 +132,10 @@ the fix has already been overtaken. End the skill here unless the user asks for 
 
 ## 4. Fix (only when asked)
 
+**Live owner first.** Run `~/.claude/skills/usage-review/scripts/session_find.py <culprit PR | issue | test name> --days 3 --herdr`.
+When a live session (a herdr pane that is not done), other than this session and the session that started you, already works on this fix, stop and tell the
+user its tab; do not start a second copy.
+
 One fix per real root cause, and only where no open PR already carries it: run the
 already-fixed search from step 2 again at this point, since other sessions work in
 parallel. When the culprit PR is still open, the fix belongs in that PR; tell its owner

@@ -1,6 +1,6 @@
 ---
 name: review-other
-description: "Adversarially review someone else's pull request — hunt the input that breaks the change, try to refute each finding before posting, and post only high-value inline comments — real defects, not style. Never edits the branch under review. Use when asked to review a PR, branch, or work that someone else wrote, or when the user runs `/review-other [branch|PR]`. Not for your own branch: that is `review-self`."
+description: "Adversarially review someone else's pull request — hunt the input that breaks the change, try to refute each finding before posting, and post only high-value inline comments — real defects, not style. Never edits the branch under review. Use when asked to review a PR, branch, or work that someone else wrote, or asked whether a PR or stack is a good change, the right approach, or ready to merge (a verdict on any PR, with no edits), or when the user runs `/review-other [branch|PR]`. Not for your own branch: that is `review-self`."
 ---
 
 # Review a colleague's PR
@@ -37,6 +37,10 @@ failing test you can reproduce is the strongest comment there is. Leave the tree
 clean afterwards.
 
 ## 1. Set up, then run the core review
+
+**Live owner first.** Run `~/.claude/skills/usage-review/scripts/session_find.py <PR> --days 3 --herdr`.
+When a live session (a herdr pane that is not done), other than this session and the session that started you, already reviews this PR, stop and tell the
+user its tab; do not start a second copy.
 
 ```bash
 PR=$(gh pr view "${ARG:-}" --json number -q .number)

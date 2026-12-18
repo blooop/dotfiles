@@ -104,8 +104,8 @@ and it is the one axis with no skip condition — every change models something,
 §3 says where to look when there is no new type declaration. **Tests always runs
 too**, and a diff that adds no test at all is the case it exists for, not a reason
 to skip it. Mutant skips only when the diff adds or changes no test, and says so.
-Spec is the other skippable axis: where §5 resolves no spec, skip that
-subagent and say so in the report.
+Spec is the other skippable axis, in part: where §5 resolves no spec, Spec runs
+only the goal-and-size check (§5a), and the report says so.
 
 **Defects and Tests read the same diff from opposite ends, and that overlap is
 deliberate.** Defects hunts the input that breaks the code; Tests asks which new
@@ -270,6 +270,26 @@ With a spec in hand, three questions:
 
 A spec finding still has to clear §7. "The spec says X and the diff does Y" is a
 finding; "the spec is vague here" is a question for the author, not a defect.
+
+### 5a. Goal and size — always runs
+
+A PR always states a goal, even without a ticket: its title and the first paragraph of
+its description (in a stack, the goal of the whole stack — review the stack as one
+change, not each PR alone). Write that goal in one line at the top of the report, then
+judge two things before any mechanics:
+
+- **Direction** — does the diff move the codebase toward that goal, and is that goal the
+  right direction for the area? "The steps are correct" is not a verdict on the change.
+- **Size** — does the size fit the goal? A dedupe, cleanup or removal PR that adds net
+  lines is a finding: quote `git diff --shortstat` and name the hunks that add the
+  lines. Work the review itself adds (new tests, new helpers) counts too; in
+  `review-self`, a fix that grows a "make it smaller" PR goes back to the parent as a
+  question, not as a commit.
+
+Anything else in the diff that the goal does not need is unasked-for behaviour (above).
+
+(2026-12-17: a review of a two-PR clang-tidy dedupe stack graded its mechanics and
+was corrected three times, and `review-self` fixes made the same dedupe PR larger.)
 
 ## 6. The test diff, and what decides which tests run
 

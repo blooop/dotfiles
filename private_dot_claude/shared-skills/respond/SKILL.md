@@ -37,6 +37,12 @@ rather than a `⏳`/`✅` composed into the title, so the name stays yours. An
 `dla` container does not set `HERDR_ENV` and has no socket to the host, making
 the line a no-op, so name the tab host-side there instead.
 
+## 0. Live owner
+
+**Live owner first.** Run `~/.claude/skills/usage-review/scripts/session_find.py <PR> --days 3 --herdr`.
+When a live session (a herdr pane that is not done), other than this session and the session that started you, already works on this PR, stop and tell the
+user its tab; do not start a second copy.
+
 ## 1. Merge base first
 
 ```bash

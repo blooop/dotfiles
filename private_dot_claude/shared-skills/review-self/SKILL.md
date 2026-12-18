@@ -140,6 +140,12 @@ No drive-by refactors inside the fix commits — reuse and tidying are
 only when asked** below). Mixing the two buries the fix that mattered. Deleting a comment the diff itself added or
 falsified is not a refactor; it is core §4, in scope.
 
+## Live owner
+
+**Live owner first.** Run `~/.claude/skills/usage-review/scripts/session_find.py <PR> --days 3 --herdr`.
+When a live session (a herdr pane that is not done), other than this session and the session that started you, already works on this PR, stop and tell the
+user its tab; do not start a second copy.
+
 ## Attack, prove, fix
 
 First count the diff (core, **How to run it**): `git diff --shortstat

@@ -47,6 +47,10 @@ status lines, call it "the description", not "the PR refresh".
 
 ### 1. Sync with base
 
+**Live owner first.** Run `~/.claude/skills/usage-review/scripts/session_find.py <PR | issue> --days 3 --herdr`.
+When a live session (a herdr pane that is not done), other than this session and the session that started you, already works on this PR or its issue, stop and tell the
+user its tab; do not start a second copy.
+
 If on the base branch itself with no PR, stop and tell the user to branch first.
 
 `git fetch origin && git merge origin/<base>` (base = the existing PR's `baseRefName`, else the

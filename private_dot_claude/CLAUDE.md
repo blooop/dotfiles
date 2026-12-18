@@ -180,6 +180,13 @@ holds: 200 calls at 300k is 60M tokens. Keep the parent context for decisions.
   Bash `timeout` at 175000, and repeats it only on exit 124. Never an `until`/`sleep`
   loop, and never a window over 175 s (2026-11-21: 590 s windows moved 53% of the time).
   Put this in the brief of every subagent that waits on a build, a run or CI.
+- **A wait over 15 minutes goes back to the parent.** Each 170 s call reads the whole
+  subagent context again: subagent waits took 1.5B of 11B tokens from 2026-11-24 to
+  12-18. A subagent that must wait longer (a CI run, an auto-merge) writes a check
+  script and returns `WAIT <script path> <timeout s>`. The parent runs `run-wait` on that
+  script in the background, ends its turn, and resumes the subagent with SendMessage
+  when it exits. The subagent runs the check once more and goes on. Put this in the
+  brief of every subagent that waits on CI (the `land` worker-brief has the template).
 - **A turn that ends on "waiting" is a stall.** When a subagent's result says it is
   waiting (on a worker, a run, an interim notification), it has stopped, not paused:
   resume it with SendMessage at once and tell it to wait in the foreground.
@@ -212,7 +219,8 @@ handoff to `~/.claude/handoffs/<YYYY-MM-DD>-<branch-or-topic>.md` — kinisi_ros
 containers mount `~/.claude`, so the host and those containers both read it. It holds
 the goal, the current state, branch and PR links, the runner, and the next steps. Give
 me its path and a one-line prompt that points at it. Where `~/.claude` is not mounted,
-give the same content inline as a paste-ready block.
+give the same content inline as a paste-ready block. An agent on another host
+(ags-rz09) cannot read this host's files: send it the content inline in the prompt.
 
 To find another agent, run `herdr agent list` on the host. Each row has the
 `pane_id`, the tab title I see (`terminal_title_stripped`), the status, and a host
@@ -234,7 +242,9 @@ When I state a decision that changes the work of other agents, offer or run
 
 To find the session that worked on a PR, an issue, a branch or a topic, run
 `~/.claude/skills/usage-review/scripts/session_find.py <PR number | URL | text>`. Do not
-grep the transcripts by hand.
+grep the transcripts by hand. Before you start work on a PR or an issue, run it with
+`--days 3 --herdr`: when a live session, other than yours and your parent, already owns the work, tell me its tab and do
+not start a second copy.
 
 To learn what another session did, run
 `~/.claude/skills/usage-review/scripts/session_trace.py <session-id>` (it takes `--grep`)
