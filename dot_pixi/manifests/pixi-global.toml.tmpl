@@ -183,6 +183,21 @@ exposed = { nvtop = "nvtop" }
 channels = ["https://prefix.dev/blooop"]
 dependencies = { speedtest-go = "*" }
 exposed = { speedtest-go = "speedtest-go" }
+
+# rclone mounts Google Drive at ~/gdrive through the rclone-gdrive.service user
+# unit (dot_config/systemd/user/), which runs ~/.pixi/bin/rclone. The unit is
+# gated on .host too, so it never lands where this env is missing.
+[envs.rclone]
+channels = ["conda-forge"]
+dependencies = { rclone = "*" }
+exposed = { rclone = "rclone" }
+
+# Bitwarden CLI. A new machine's setup reads its stored secrets (the Drive
+# OAuth client, for one) from the vault with `bw`, so nothing is pasted.
+[envs.bitwarden-cli]
+channels = ["conda-forge"]
+dependencies = { bitwarden-cli = "*" }
+exposed = { bw = "bw" }
 {{- end }}
 
 {{- if .heavy }}

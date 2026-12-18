@@ -158,6 +158,10 @@ AGENTS.md
 # NVIDIA driver and the kernel. Pointless in a container (no kernel of its own)
 # and unusable on a shared account (no write access to /etc).
 .local/bin/nvidia-upgrades
+# The Drive mount unit runs ~/.pixi/bin/rclone, which the pixi manifest installs
+# under .host only. Without the gate a container would get a unit for a binary
+# it does not have.
+.config/systemd/user/rclone-gdrive.service
 {{ end -}}
 
 {{ if not .toolbox -}}

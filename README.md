@@ -17,7 +17,7 @@ names. The matrix lives in one place: `.chezmoi.toml.tmpl`.
 | `identity` | ✓ | ✗ | ✓ | ✗ | git user name/email |
 | `gui` | ✓ | ✗ | ✗ | ✗ | Kitty, nerd fonts, uhk-agent |
 | `heavy` | ✓ | ✗ | ✗ | ✗ | rust, nodejs, devpod, ccache, yq, lazydocker |
-| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip |
+| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip, rclone, bitwarden-cli; the Drive mount unit |
 | `monitor` | ✓ | ✓ | ✗ | ✗ | htop, btop |
 | `agents` | ✓ | ✓ | ✗ | ✗ | codex config (`~/.codex`, `~/AGENTS.md`); codex itself is not installed |
 | `toolbox` | ✓ | ✓ | ✗ | ✗ | the interactive toolbox — ripgrep, fd, zoxide, broot, vim, lazygit, tuicr, xclip, prek, go, herdr, wf, devlaunch |
@@ -471,7 +471,7 @@ Eight envs, and the bar for adding one is "the floor stops working without it":
   - **Prompt** - [flyline](#flyline-the-prompt-line-editor), a readline replacement. The one entry here that is not a pixi package and not a program: it is a bash loadable builtin, so `.chezmoiexternal.toml` fetches a pinned `.so` and `.bash_env` `enable -f`s it
   - **Management** - prek
   - **Utilities** - go (xclip is shared with `editor`, above)
-- **`host`** - git, git-lfs, openssh, curl, unzip, nvtop, speedtest-go, `nvidia-upgrades` script
+- **`host`** - git, git-lfs, openssh, curl, unzip, nvtop, speedtest-go, rclone and the [Google Drive mount](#google-drive-mount), bitwarden-cli (`bw`), `nvidia-upgrades` script
 - **`monitor`** - htop, btop
 - **`editor`** - neovim (+ full config), on personal machines and containers. 1.1GB, because nvim-treesitter compiles its parsers and so the env carries gcc/gxx; `shared` uses the toolbox's vim instead
 - **`toolbox` or `editor`** - xclip, installed wherever there is an editor to yank from. It cannot work in a `dl` container — it is an X11 client and nothing forwards a display there — so nvim falls back to OSC 52 (see [Clipboard](#clipboard)) and the shell uses [`clip`](#clip-copying-from-the-shell), which makes the same choice
@@ -851,6 +851,7 @@ Two details that cost a debugging session each:
 | `run_onchange_disable-prwatch-timer.sh` | Retires the systemd timer earlier versions of prwatch installed: clears the enable symlink, `disable --now`, `daemon-reload`. A no-op on a machine that never had it |
 | `private_dot_local/private_bin/executable_ags-who` | `ags-who [--all] [--no-titles]`: who holds the memory on a devlaunch host. First the systemd-oomd and kernel OOM kills in the last hour, with the top victims. Per container: memory (anon and tmpfs shmem), CPU over 1 s, Bazel server RSS, `IMAGE STALE` when its tag now names a newer image (bm then misses the remote cache; `dl <ws> recreate`), and each Claude session in it with its status (`idle` = waiting for you), idle minutes and title. Then the host Claude sessions and the largest entries in the `/tmp/claude-<uid>` tmpfs. Run it before closing sessions to free RAM. `ags-who --workspaces` joins `dl --ls --json` with each branch's PR and lists the removable workspaces (PR merged or closed, or someone else's PR, and nothing to lose), the rest with the reason, and the ones with no clone, then prints the `for i in ...; do dl rm "$i"; done` loop |
 | `dot_config/herdr/config.toml.tmpl` | herdr's keymap: `ctrl+space` prefix, the bare function-key layer, the agent priority queue, and the command popups. Verify with `herdr server reload-config` |
+| `run_after_clone-usage-reviews.sh.tmpl` | Clones the private `blooop/usage-reviews` ledger into `~/.claude/usage-reviews` for the usage-review skill, and pulls it when a week stale (gated on `identity`, `claudecfg` and `toolbox`). A run script, not a git-repo external, so a missing or dead SSH agent is a warning instead of an aborted install |
 | `run_onchange_install-herdr-integration.sh.tmpl` | Installs herdr's Claude Code hook, which records the agent session id so a restored pane comes back as `claude --resume <id>` |
 | `private_dot_claude/hooks/executable_herdr-tab-title.sh` | `Stop` hook that renames the herdr tab to Claude's own session title, and never touches a tab you named yourself. See [Tabs named after what Claude is doing](#tabs-named-after-what-claude-is-doing) |
 | `run_onchange_after_install-herdr-skill.sh.tmpl` | Writes `herdr --skill` to `~/.claude/shared-skills/herdr/SKILL.md`, so an agent in a pane can drive herdr's CLI. `run_onchange` keyed on a **stat of the binary**, not on the script — a herdr upgrade has to re-run it, and nothing in a script that only names the command moves when one lands. Statting `~/.pixi/bin/herdr` would not work: that is a hardlinked trampoline shared by all ~91 pixi globals, so the env path is named instead |
@@ -861,7 +862,9 @@ Two details that cost a debugging session each:
 | `dot_pixi/manifests/pixi-global.toml.tmpl` | Installs Kitty as the `kitty-bin` pixi global env |
 | `run_onchange_install-kitty-desktop.sh.tmpl` | Kitty desktop-menu entry (pixi does not create one) |
 | `dot_terminfo/x/xterm-kitty`, `dot_terminfo/78/xterm-kitty` | `xterm-kitty` terminfo for non-Kitty ncurses builds (applied on **all** profiles, not just `gui` — `$TERM` follows you over SSH) |
-| `dot_config/xfce4/helpers.rc` | Makes Kitty XFCE's default terminal |
+| `dot_config/xfce4/helpers.rc` | Makes Kitty XFCE's default terminal, and Google Chrome its web browser |
+| `run_onchange_after_set-default-browser.sh.tmpl` | Makes Google Chrome the default browser in `~/.config/mimeapps.list` (`gui`). Does nothing where Chrome is not installed, and runs again on the first apply after it arrives |
+| `dot_config/systemd/user/rclone-gdrive.service` | Mounts the rclone remote `gdrive:` at `~/gdrive` (`host`). Not enabled by chezmoi. See [Google Drive mount](#google-drive-mount) |
 | `.chezmoiexternal.toml` | Downloads flyline's `libflyline.so` (gated on `.toolbox`); also extracts 15 of Matt Pocock’s skills into `~/.claude/shared-skills` and Claude-only git guardrails into `~/.claude/skills` (gated on `.claudecfg`) |
 | `private_dot_local/private_bin/executable_pick-agent` | Coding-agent picker, herdr's `F11` popup |
 | `dot_config/private_uhk-agent/UserConfiguration.json` | UHK layouts and Caps-as-Ctrl |
@@ -873,6 +876,32 @@ the managed configuration. Useful verification commands are:
 kitty +runpy 'import os, kitty.config; bad=[]; kitty.config.load_config(os.path.expanduser("~/.config/kitty/kitty.conf"), accumulate_bad_lines=bad); print(bad)'
 jq empty ~/.config/uhk-agent/UserConfiguration.json
 ```
+
+### Google Drive mount
+
+`rclone-gdrive.service` mounts the rclone remote `gdrive:` at `~/gdrive` with
+`rclone mount --vfs-cache-mode full`, so Thunar, a terminal and every other
+program see Drive as a normal folder. The `host` profile gets the unit and the
+`rclone` and `bw` commands. chezmoi does not enable the unit: the Drive mount
+is optional, and the Drive login comes first.
+
+The unit does nothing until three things exist: `~/.config/rclone/rclone.conf`,
+`~/.pixi/bin/rclone`, and a remote named `gdrive` in that config. Without them,
+systemd skips the start and does not mark the unit failed. A failed start (no
+network, or a login that Google has ended) restarts after 10 s, then waits
+longer each time, up to 5 minutes. A stop, and the next start after a crash,
+unmount with `fusermount3 -uz`.
+
+To turn it on, after the Drive login:
+
+```bash
+rclone config reconnect gdrive:     # sign in again when the folder goes empty
+systemctl --user enable --now rclone-gdrive.service
+systemctl --user status rclone-gdrive.service
+```
+
+The OAuth client and the login live in `rclone.conf` only. They are not in
+this repo.
 
 ## herdr, the multiplexer
 
