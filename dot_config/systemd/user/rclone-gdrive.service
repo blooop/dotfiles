@@ -1,0 +1,36 @@
+[Unit]
+Description=rclone mount of the gdrive: remote at ~/gdrive
+Documentation=https://rclone.org/commands/rclone_mount/
+# Inert until there is a Drive login. chezmoi writes this file and never
+# enables it; the machine setup enables it after `rclone config` has made the
+# `gdrive` remote. With no rclone.conf or no rclone the start is skipped as a
+# condition, not a failure. network-online.target is a system unit that a user
+# manager cannot see, so it is not listed: Restart= covers a late network.
+ConditionPathExists=%h/.config/rclone/rclone.conf
+ConditionPathExists=%h/.pixi/bin/rclone
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# A config with other remotes and no `gdrive` also skips: exit 1 from
+# ExecCondition stops the start without a failure.
+ExecCondition=/bin/sh -c '%h/.pixi/bin/rclone listremotes | grep -qx gdrive:'
+# A mount left by a crash reads "Transport endpoint is not connected" and
+# makes the mkdir fail. Remove it first; the "-" ignores "not mounted".
+ExecStartPre=-/usr/bin/fusermount3 -uz %h/gdrive
+ExecStartPre=/usr/bin/mkdir -p %h/gdrive
+ExecStart=%h/.pixi/bin/rclone mount gdrive: %h/gdrive \
+    --vfs-cache-mode full \
+    --vfs-cache-max-size 10G \
+    --dir-cache-time 5m \
+    --poll-interval 1m
+ExecStop=-/usr/bin/fusermount3 -uz %h/gdrive
+# A dead login or no network fails the start. Try again, 10 s at first and
+# then slower, up to 5 min between tries, and never give up for good.
+Restart=on-failure
+RestartSec=10
+RestartSteps=5
+RestartMaxDelaySec=5min
+
+[Install]
+WantedBy=default.target
