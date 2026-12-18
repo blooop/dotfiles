@@ -17,7 +17,7 @@ names. The matrix lives in one place: `.chezmoi.toml.tmpl`.
 | `identity` | ✓ | ✗ | ✓ | ✗ | git user name/email |
 | `gui` | ✓ | ✗ | ✗ | ✗ | Kitty, nerd fonts, uhk-agent |
 | `heavy` | ✓ | ✗ | ✗ | ✗ | rust, nodejs, devpod, ccache, yq, lazydocker |
-| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip, rclone, bitwarden-cli; the Drive mount unit |
+| `host` | ✓ | ✗ | ✗ | ✗ | git, git-lfs, openssh, curl, unzip, nvtop, rclone, bitwarden-cli; the Drive mount unit |
 | `monitor` | ✓ | ✓ | ✗ | ✗ | htop, btop |
 | `agents` | ✓ | ✓ | ✗ | ✗ | codex config (`~/.codex`, `~/AGENTS.md`); codex itself is not installed |
 | `toolbox` | ✓ | ✓ | ✗ | ✗ | the interactive toolbox — ripgrep, fd, zoxide, broot, vim, lazygit, tuicr, xclip, prek, go, herdr, wf, devlaunch |
