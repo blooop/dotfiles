@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# gdrive - turn the Google Drive mounts on and off.
+#
+#   gdrive list              the gdrive-* rclone remotes and their mounts
+#   gdrive on <label>        mount gdrive-<label>: at ~/gdrive-<label>, now and at each login
+#   gdrive off <label>       unmount it, and do not mount it at login
+#   gdrive login <label>     sign in to Google again for gdrive-<label>:, then remount
+#   gdrive migrate <label>   rename the old remote gdrive: to gdrive-<label>: and
+#                            move its mount from ~/gdrive to ~/gdrive-<label>
+#
+# Each mount is an instance of the systemd user unit rclone-gdrive@.service.
+# A new remote comes from the machine setup (a "gdrive <label> <email>" line in
+# the Bitwarden note "setup accounts"). This command never prints rclone.conf.
+set -euo pipefail
+
+LABEL_RE='^[a-z0-9][a-z0-9-]{0,30}$'
+
+die() { echo "gdrive: $*" >&2; exit 1; }
+unit() { echo "rclone-gdrive@$1.service"; }
+# grep without -q reads all input, so rclone never gets a SIGPIPE under pipefail.
+has_remote() { rclone listremotes | grep -xF "$1:" >/dev/null; }
+conf_file() { rclone config file | tail -n 1; }
+
+label_arg() {
+    [[ ${1:-} =~ $LABEL_RE ]] || die "a label is 1 to 31 of a-z, 0-9 and -, for example: gdrive $cmd personal"
+}
+
+cmd_list() {
+    local remote label
+    rclone listremotes | sed -n 's/^\(gdrive-[a-z0-9-]*\):$/\1/p' | while read -r remote; do
+        label=${remote#gdrive-}
+        printf '%-20s %-9s %-9s ~/gdrive-%s\n' "$label" \
+            "$(systemctl --user is-enabled "$(unit "$label")" 2>/dev/null || true)" \
+            "$(systemctl --user is-active "$(unit "$label")" 2>/dev/null || true)" "$label"
+    done
+    if has_remote gdrive; then
+        echo "The old remote gdrive: is still here. To move it: gdrive migrate <label>"
+    fi
+}
+
+cmd_on() {
+    has_remote "gdrive-$1" || die "no rclone remote gdrive-$1:. Add 'gdrive $1 <email>' to the Bitwarden note 'setup accounts' and run setup.sh apps."
+    rclone lsd "gdrive-$1:" --max-depth 1 >/dev/null 2>&1 ||
+        die "gdrive-$1: does not work. Sign in first: gdrive login $1"
+    systemctl --user enable --now "$(unit "$1")"
+    echo "Mounted at ~/gdrive-$1, and at each login."
+}
+
+cmd_off() {
+    systemctl --user disable --now "$(unit "$1")"
+    echo "Unmounted $HOME/gdrive-$1. It does not mount at login."
+}
+
+cmd_login() {
+    has_remote "gdrive-$1" || die "no rclone remote gdrive-$1:. Add 'gdrive $1 <email>' to the Bitwarden note 'setup accounts' and run setup.sh apps."
+    echo "Sign in with the Google account for gdrive-$1 in the browser."
+    rclone config reconnect "gdrive-$1:" --auto-confirm
+    if systemctl --user is-enabled --quiet "$(unit "$1")" 2>/dev/null; then
+        systemctl --user restart "$(unit "$1")"
+        echo "Remounted ~/gdrive-$1."
+    else
+        echo "To mount it: gdrive on $1"
+    fi
+}
+
+# The rclone config has no rename, so edit the section header in the file. The
+# new file is made with mode 600 next to the old one, then moved over it.
+cmd_migrate() {
+    local conf tmp
+    has_remote gdrive || die "no old remote gdrive: to migrate."
+    has_remote "gdrive-$1" && die "a remote gdrive-$1: is there already."
+    systemctl --user cat "$(unit "$1")" >/dev/null 2>&1 ||
+        die "no unit rclone-gdrive@.service. Run 'chezmoi apply' first."
+    conf=$(conf_file)
+    [[ $(grep -cxF '[gdrive]' "$conf") == 1 ]] ||
+        die "$conf has no plain [gdrive] section (an encrypted config?). Rename it with 'rclone config'."
+    systemctl --user disable --now rclone-gdrive.service 2>/dev/null || true
+    tmp=$(umask 077 && mktemp "$conf.XXXXXX")
+    awk -v new="[gdrive-$1]" '$0 == "[gdrive]" { print new; next } { print }' "$conf" >"$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$conf"
+    # chezmoi no longer ships the old unit; remove the copy that it left.
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/rclone-gdrive.service"
+    systemctl --user daemon-reload
+    rmdir "$HOME/gdrive" 2>/dev/null || true
+    echo "Renamed gdrive: to gdrive-$1:. The old cache ~/.cache/rclone/vfs/gdrive can go."
+    cmd_on "$1"
+}
+
+cmd=${1:-}
+case $cmd in
+    list) cmd_list ;;
+    on | off | login | migrate)
+        label_arg "${2:-}"
+        "cmd_$cmd" "$2"
+        ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
