@@ -7,7 +7,6 @@ downloads, so Whisper is the fallback that works. A pasted "Show transcript" pan
 """
 import os
 import re
-import shutil
 
 from talklib import HERE, YTDLP, emit, first, log, read_state, run
 
@@ -59,10 +58,10 @@ if source is None:
 if source is None:
     if not first(out, "audio."):
         run(YTDLP + ["-f", "bestaudio", "-o", "audio.%(ext)s", state["url"]], cwd=out)
-    run(["uvx", "--python", "3.12", "--with", "faster-whisper", "--with", "nvidia-cublas-cu12",
+    r = run(["uvx", "--python", "3.12", "--with", "faster-whisper", "--with", "nvidia-cublas-cu12",
          "--with", "nvidia-cudnn-cu12", "python", "-I", os.path.join(HERE, "whisper.py"),
          first(out, "audio."), path])
-    source = "whisper-gpu" if shutil.which("nvidia-smi") else "whisper-cpu"
+    source = "whisper-gpu" if r.stdout.strip().endswith("gpu") else "whisper-cpu"
 
 emit({
     "transcript_path": path,
