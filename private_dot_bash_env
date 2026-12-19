@@ -423,7 +423,7 @@ fi
 # It is the daily rhythm of that review: a script, no agent, read in passing.
 # Host only, because the telemetry it reads lives in the host's ~/.claude; and
 # capped at 5 s so a slow day never holds up a prompt. `usage-digest` shows it
-# again on demand.
+# again on demand. With no usage data (a fresh machine) it prints nothing.
 usage-digest() {
     timeout 5 python3 "$HOME/.claude/skills/usage-review/scripts/usage_stats.py" --digest "$@"
 }

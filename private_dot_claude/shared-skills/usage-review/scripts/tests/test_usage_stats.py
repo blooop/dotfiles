@@ -326,5 +326,18 @@ class EndToEnd(Base):
         self.assertIn("ad-hoc queries: 1", o.getvalue())
         self.assertIn("## sessions_by_repo", o.getvalue())
 
+    def test_digest_with_no_data_prints_nothing(self):
+        # A fresh machine: no transcripts, no telemetry, but a ledger with a running experiment.
+        ledger = self.d / "reviews" / "experiments.jsonl"
+        write_jsonl(ledger, [dict(id="E001", opened="2026-09-20", metric="poll_share", direction="down",
+                                  baseline=0.5, target=0.1, check="2026-10-01", status="running", closed=None, result=None)])
+        args = ["--root", str(self.root), "--telemetry", str(self.tele), "--dl-events", str(self.dl), "--cache", str(self.cache),
+                "--ledger", str(ledger), "--now", str(T0 + 86400 + H(9)), "--digest", "--daily-dir", str(self.d / "daily")]
+        with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+            us.main(args)
+        self.assertEqual(o.getvalue(), "")
+        self.assertIn("no usage data", e.getvalue())
+        self.assertFalse((self.d / "daily" / "2026-09-28.txt").exists())
+
 if __name__ == "__main__":
     unittest.main()
