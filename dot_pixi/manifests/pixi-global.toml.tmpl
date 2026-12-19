@@ -184,9 +184,10 @@ channels = ["https://prefix.dev/blooop"]
 dependencies = { speedtest-go = "*" }
 exposed = { speedtest-go = "speedtest-go" }
 
-# rclone mounts Google Drive at ~/gdrive through the rclone-gdrive.service user
-# unit (dot_config/systemd/user/), which runs ~/.pixi/bin/rclone. The unit is
-# gated on .host too, so it never lands where this env is missing.
+# rclone mounts each Google Drive at ~/gdrive-<label> through the
+# rclone-gdrive@.service user unit (dot_config/systemd/user/), which runs
+# ~/.pixi/bin/rclone. The unit is gated on .host too, so it never lands where
+# this env is missing.
 [envs.rclone]
 channels = ["conda-forge"]
 dependencies = { rclone = "*" }
