@@ -606,6 +606,11 @@ def main(argv=None):
                     vals[k].append(v)
         med = {k: statistics.median(v) for k, v in vals.items()}
         date = local_day(t1 - 1)
+        # A fresh machine has no telemetry: every value is - or 0. Say so on stderr only,
+        # so the shell-start hook (which drops stderr) prints nothing.
+        if not any(metrics.get(k) or med.get(k) for k in DIGEST_KEYS):
+            print(f"usage digest {date}: no usage data in the window or the 7 days before", file=sys.stderr)
+            return
         out = [f"# usage digest {date} ({days:g} d window; 7d = median of the {len(vals.get('tokens_per_day', []))} days before)"]
         out += herdr_gap_lines(metrics)
         out +=[f"  {k:32s} {fm(k, metrics.get(k)):>8}   7d {fm(k, med.get(k)):>8}" for k in DIGEST_KEYS]

@@ -326,5 +326,36 @@ class EndToEnd(Base):
         self.assertIn("ad-hoc queries: 1", o.getvalue())
         self.assertIn("## sessions_by_repo", o.getvalue())
 
+    def test_digest_with_no_data_prints_nothing(self):
+        # A fresh machine: no transcripts, no telemetry, but a ledger with a running experiment.
+        ledger = self.d / "reviews" / "experiments.jsonl"
+        write_jsonl(ledger, [dict(id="E001", opened="2026-09-20", metric="poll_share", direction="down",
+                                  baseline=0.5, target=0.1, check="2026-10-01", status="running", closed=None, result=None)])
+        args = ["--root", str(self.root), "--telemetry", str(self.tele), "--dl-events", str(self.dl), "--cache", str(self.cache),
+                "--ledger", str(ledger), "--now", str(T0 + 86400 + H(9)), "--digest", "--daily-dir", str(self.d / "daily")]
+        with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as e:
+            us.main(args)
+        self.assertEqual(o.getvalue(), "")
+        self.assertIn("no usage data", e.getvalue())
+        self.assertFalse((self.d / "daily" / "2026-09-28.txt").exists())
+
+    def test_digest_of_a_quiet_day_with_7d_history_still_prints(self):
+        # Usage on each of the 7 days before the window, none in the window.
+        for d in range(1, 8):
+            sec = -d * 86400 + H(10)
+            f = self.root / "-p" / f"s{d}.jsonl"
+            write_jsonl(f, [{"type": "user", "timestamp": iso(sec), "message": {"content": "go"}},
+                            {"type": "assistant", "timestamp": iso(sec + 5), "message": {"id": f"m{d}", "model": "x",
+                             "usage": {"input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 50}, "content": []}}])
+            os.utime(f, (T0 + sec, T0 + sec))
+            self.claude([claude_line(sec, f"s{d}", "Stop"), claude_line(sec + 40, f"s{d}", "UserPromptSubmit", prompt="a")])
+        args = ["--root", str(self.root), "--telemetry", str(self.tele), "--dl-events", str(self.dl), "--cache", str(self.cache),
+                "--ledger", str(self.d / "none.jsonl"), "--now", str(T0 + 86400 + H(9)), "--digest", "--daily-dir", str(self.d / "daily")]
+        with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()):
+            us.main(args)
+        self.assertTrue(o.getvalue().startswith("# usage digest 2026-09-28"), o.getvalue())
+        self.assertRegex(o.getvalue(), r"(?m)^  tokens_per_day +0 +7d +1e\+03$")
+        self.assertTrue((self.d / "daily" / "2026-09-28.txt").exists())
+
 if __name__ == "__main__":
     unittest.main()

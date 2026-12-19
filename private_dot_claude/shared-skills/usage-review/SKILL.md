@@ -22,7 +22,7 @@ The review is one of three rhythms:
 
 - **Daily:** `usage_stats.py --digest`, a script with no agent. The first interactive
   shell of the day prints it (`usage-digest` in `.bash_env`). It shows yesterday's metrics
-  and the running experiments.
+  and the running experiments. With no usage data it prints nothing.
 - **Weekly:** this skill, steps 1–8.
 - **Monthly:** this skill with `month` as the argument. Run steps 1–8 with a 30-day window,
   then the **Monthly retro** section.
