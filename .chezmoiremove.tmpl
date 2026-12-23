@@ -78,7 +78,8 @@
        ".claude/skills/to-questionnaire"
        ".claude/skills/grill-me"
        ".claude/skills/setup-matt-pocock-skills"
-       ".claude/shared-skills/resolving-merge-conflicts" -}}
+       ".claude/shared-skills/resolving-merge-conflicts"
+       ".claude/shared-skills/domain-modeling/CONTEXT-FORMAT.md" -}}
 {{     $rel := . -}}
 {{     with lstat (joinPath $.chezmoi.homeDir $rel) -}}
 {{       if ne .type "symlink" }}{{ $rel }}
